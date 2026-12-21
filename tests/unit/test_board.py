@@ -97,3 +97,12 @@ def test_plugin_api_loads_as_lone_module(karr_repo, monkeypatch):
     assert mod._board().collect()["sources"][0]["name"] == "hub"
     if mod.router is not None:
         assert any(r.path == "/boards" for r in mod.router.routes)
+
+
+def test_config_wrong_types_are_reported(tmp_path, monkeypatch):
+    write_cfg(tmp_path, monkeypatch, {"sources": {"kind": "karr"}})
+    cfg, err = config.load()
+    assert "list" in err and len(cfg["sources"]) == 2
+    write_cfg(tmp_path, monkeypatch, {"sources": ["/srv/ops", {"kind": "kanban"}]})
+    cfg, err = config.load()
+    assert "kind" in err and [s["kind"] for s in cfg["sources"]] == ["kanban"]

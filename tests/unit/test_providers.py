@@ -92,3 +92,62 @@ def test_jsonfile(tmp_path):
     [res] = jsonfile.JsonFileProvider().read({"path": str(f), "name": "mine"}, Context())
     assert res.name == "mine" and res.cards[0]["id"] == "7" and res.cards[0]["tags"] == ["x", "y"]
     assert "1 card" in res.error
+
+
+def test_karr_parallel_reads_lose_no_card(karr_repo):
+    from concurrent.futures import ThreadPoolExecutor
+    for n in range(10, 60):
+        add_karr_card(karr_repo, n, f"id: {n}\ntitle: T{n}\nstatus: todo\ntags: [x, y]")
+    entry = {"hubs": [{"name": f"h{i}", "path": str(karr_repo)} for i in range(1)]}
+    karr._cache.clear()
+    with ThreadPoolExecutor(8) as pool:
+        out = list(pool.map(lambda i: karr.read_repo(f"r{i}", str(karr_repo)), range(8)))
+    assert all(len(cards) == 54 and bad == 0 for cards, bad in out)
+
+
+def test_karr_cache_follows_the_refs(karr_repo):
+    karr._cache.clear()
+    first = karr.read_repo("hub", str(karr_repo))
+    assert karr.read_repo("hub", str(karr_repo))[0][0] is first[0][0]  # same card objects: from memory
+    add_karr_card(karr_repo, 20, "id: 20\ntitle: New\nstatus: todo")
+    assert len(karr.read_repo("hub", str(karr_repo))[0]) == len(first[0]) + 1
+
+
+def test_karr_optional_silent_with_other_language_and_without_git(tmp_path, monkeypatch):
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    entry = {"hubs": [{"path": str(plain), "optional": True}]}
+    monkeypatch.setenv("LANG", "de_DE.UTF-8")
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    assert karr.KarrProvider().read(entry, Context()) == []
+    monkeypatch.setenv("PATH", str(tmp_path / "nogit"))
+    assert karr.KarrProvider().read(entry, Context()) == []
+
+
+def test_karr_non_blob_ref_does_not_shift_the_others(karr_repo):
+    tree = git(karr_repo, "mktree", stdin="")
+    commit = git(karr_repo, "commit-tree", tree, "-m", "empty")  # tree has no `data`: spec unresolved
+    git(karr_repo, "update-ref", "refs/karr/tasks/2/data", commit)
+    karr._cache.clear()
+    cards, bad = karr.read_repo("hub", str(karr_repo))
+    assert {c["id"] for c in cards} == {"k1", "k3", "k4"} and bad == 1
+
+
+def test_karr_bad_config_types_give_readable_errors(tmp_path):
+    import pytest
+    with pytest.raises(ValueError):
+        karr.hub_list({"hubs": "x"})
+    with pytest.raises(ValueError):
+        karr.hub_list({"hubs": [{"name": "nopath"}]})
+    assert [h["path"] for h in karr.hub_list({"hubs": ["/srv/ops"]})] == ["/srv/ops"]
+    assert karr.hub_list({"scan": str(tmp_path / "none")}) == []  # a string is one folder, not characters
+
+
+def test_kanban_integer_priority(tmp_path):
+    db = sqlite3.connect(tmp_path / "k.db")
+    db.execute("CREATE TABLE tasks (id TEXT, title TEXT, body TEXT, assignee TEXT, status TEXT, priority INTEGER, tenant TEXT,"
+               " claim_lock TEXT, created_at INT, started_at INT, completed_at INT, last_failure_error TEXT)")
+    db.execute("INSERT INTO tasks VALUES ('a','A','',NULL,'ready',5,NULL,NULL,1,NULL,NULL,NULL)")
+    db.commit(); db.close()
+    [res] = kanban.KanbanProvider().read({"db": str(tmp_path / "k.db")}, Context())
+    assert res.cards[0]["priority"] == "high"

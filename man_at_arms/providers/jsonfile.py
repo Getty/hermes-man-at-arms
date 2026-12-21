@@ -18,6 +18,8 @@ class JsonFileProvider(Provider):
     kind = "jsonfile"
 
     def read(self, entry: dict[str, Any], ctx: Context) -> list[Result]:
+        if not entry.get("path"):
+            raise ValueError("a jsonfile source needs a `path`")
         path = Path(str(entry["path"])).expanduser()
         name = str(entry.get("name") or path.stem)
         if not path.is_file():

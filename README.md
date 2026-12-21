@@ -15,7 +15,7 @@ More kinds (issues of GitHub or Forgejo, ...) are new modules in `man_at_arms/pr
 
 ## Install
 
-    hermes plugins install Getty/hermes-man-at-arms/man_at_arms   # once the repo is published
+    hermes plugins install <git url of the repo>#man_at_arms   # once the repo has a remote
     # or, from a clone: link the folder man_at_arms/ into <HERMES_HOME>/plugins/man-at-arms
 
 Enable it in `config.yaml` (`plugins.enabled: ["man-at-arms"]`) and switch the page on in Settings -> Plugins.
@@ -25,7 +25,7 @@ real Desktop yet, nor on Windows.
 ## Configuration
 
 Without any config the page reads the karr board of the folder Hermes runs in (plus the folders listed in
-the environment variable `MAN_AT_ARMS_SCAN`, separated by `:` or `;`) and Hermes' kanban.
+the environment variable `MAN_AT_ARMS_SCAN`, separated by the platform's path separator: `:` on Linux, `;` on Windows) and Hermes' kanban.
 
 A config lives in the first of: the file named by `MAN_AT_ARMS_CONFIG`; `<HERMES_HOME>/man-at-arms.json`;
 `plugins.entries.man-at-arms.settings` in Hermes' `config.yaml`.

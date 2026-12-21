@@ -1,5 +1,5 @@
-// man-at-arms: one page in Hermes Desktop and the Webapp with the cards of the local karr boards and of
-// Hermes' own kanban, in the columns backlog / todo / in-progress / review / done. Read only.
+// man-at-arms: one page in Hermes Desktop and the Webapp with the cards of the configured board sources
+// (providers: karr, Hermes' own kanban, JSON files, ...), in the columns backlog / todo / in-progress / review / done. Read only.
 //
 // Loaded uncompiled by Desktop's plugin loader: imports only '@hermes/plugin-sdk', 'react' and
 // 'react/jsx-runtime', no JSX syntax, no colours of its own (the UI kit's tones and theme classes).
@@ -9,7 +9,7 @@
 // Nothing runs until the page is open: `register` only adds the page, its sidebar entry and the
 // transcript directive. The mounted page asks `/boards` at once, on the Refresh button and every 60 s.
 //
-// The directive `::task{id="k14" source="WindowsAgent"}` (source optional) draws one card inline in a
+// The directive `::task{id="k14" source="ops"}` (source optional) draws one card inline in a
 // chat message; the model has to be told that it exists, it will not find the name by itself.
 //
 // Everything a card carries (title, tags, assignee, body, errors) is content, not markup: it is rendered as
@@ -168,15 +168,20 @@ function BoardsPage({ ctx }) {
 
   useEffect(() => {
     let gone = false
+    let busy = false // a read that takes long must not be piled on by the next poll
     const load = () => {
+      if (busy) return
+      busy = true
       setView(v => ({ ...v, loading: true }))
       ctx.rest('/boards').then(
         data => {
+          busy = false
           if (gone) return
           if (isBoards(data)) setView({ data, error: null, loading: false })
           else setView(v => ({ ...v, error: 'unexpected answer from the backend', loading: false }))
         },
         err => {
+          busy = false
           if (!gone) setView(v => ({ ...v, error: errorText(err), loading: false }))
         }
       )

@@ -7,7 +7,6 @@ from typing import Any
 
 from . import config, model
 from .providers import REGISTRY, Context, Result
-from . import providers as _providers  # noqa: F401
 from .providers import jsonfile, kanban, karr  # noqa: F401  (register the built-in kinds)
 
 

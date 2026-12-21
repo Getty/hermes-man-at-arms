@@ -69,4 +69,4 @@ there; none is wired to the AI, the user brings single entries in as cards (`pub
   its home maintenance and installs default plugins into `~/.hermes`.
 - Providers read only: a source is never written, synced or fetched (karr from the object store, kanban `mode=ro`).
 - No fixed paths, hub names or host names in code: sources come from the config.
-- The repository is public: no host names, keys or personal paths in code, tests, cards or commits.
+- Assume the repository will be public: no host names, keys or personal paths in code, tests, cards or commits.

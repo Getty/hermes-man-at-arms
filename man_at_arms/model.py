@@ -35,6 +35,14 @@ def tags(value: Any) -> list[str]:
     return [t.strip() for t in str(value).split(",") if t.strip()]
 
 
+def priority_name(value: Any) -> str:
+    """Hermes' kanban priority is an integer (higher first); karr's is a word. Integers become words."""
+    if isinstance(value, (int, float)) or (isinstance(value, str) and value.strip().lstrip("-").isdigit()):
+        n = int(value)
+        return "critical" if n >= 10 else "high" if n >= 5 else "medium" if n >= 1 else ""
+    return text(value)
+
+
 def card(*, source: str, kind: str, id: str, title: str, column: str, status: str | None = None,
          priority: str = "", tags: list[str] | None = None, assignee: str | None = None,
          blocked: str | None = None, created: Any = None, updated: Any = None, claimed_at: Any = None,
@@ -43,7 +51,7 @@ def card(*, source: str, kind: str, id: str, title: str, column: str, status: st
     return {
         "source": source, "kind": kind, "id": text(id), "title": text(title) or "(no title)",
         "column": text(column), "status": text(status if status is not None else column),
-        "priority": text(priority), "tags": tags or [], "assignee": text(assignee) or None,
+        "priority": priority_name(priority), "tags": tags or [], "assignee": text(assignee) or None,
         "blocked": text(blocked) or None, "created": iso(created), "updated": iso(updated),
         "claimedAt": iso(claimed_at), "body": (body or "")[:BODY_LIMIT],
     }

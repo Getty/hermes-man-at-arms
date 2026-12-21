@@ -21,8 +21,13 @@ DEFAULT_DONE_LIMIT = 12
 
 
 def hermes_home() -> Path:
-    home = os.environ.get("HERMES_HOME")
-    return Path(home) if home else Path.home() / ".hermes"
+    try:
+        from hermes_constants import get_hermes_home  # Windows: %LOCALAPPDATA%\\hermes, profiles
+
+        return Path(get_hermes_home())
+    except Exception:
+        home = os.environ.get("HERMES_HOME")
+        return Path(home) if home else Path.home() / ".hermes"
 
 
 def _from_hermes() -> dict[str, Any]:
@@ -52,9 +57,18 @@ def load() -> tuple[dict[str, Any], str | None]:
         error = f"{file}: not found"
     if not raw and error is None:
         raw = _from_hermes()
+    if not isinstance(raw, dict):
+        raw = {}
     sources = raw.get("sources")
-    if not isinstance(sources, list) or not sources:
+    if sources is not None and not isinstance(sources, list):
+        error = error or "`sources` must be a list of entries"
+        sources = None
+    if not sources:
         sources = DEFAULT_SOURCES
+    bad = [s for s in sources if not isinstance(s, dict) or not s.get("kind")]
+    if bad:
+        error = error or f"every source needs a `kind`: {bad[0]!r}"
+        sources = [s for s in sources if s not in bad] or DEFAULT_SOURCES
     try:
         done_limit = int(raw.get("done_limit", DEFAULT_DONE_LIMIT))
     except (TypeError, ValueError):

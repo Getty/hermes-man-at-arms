@@ -1,6 +1,6 @@
 ---
 name: mara-worker
-description: "Default hermes-man-at-arms worker: implements, refactors and debugs the Hermes plugin — plugin.yaml, the Python part, the Hermes skill it ships — test-first, and checks interfaces read-only against a Hermes revision. Leaves a finished, checked tree and a report; never commits."
+description: "Default hermes-man-at-arms worker: implements, refactors and debugs the Hermes plugin — plugin.yaml, the Python part and the Desktop page — test-first, and checks interfaces read-only against a Hermes revision. Leaves a finished, checked tree and a report; never commits."
 model: inherit
 skills:
   - mara-core

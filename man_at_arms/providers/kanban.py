@@ -56,7 +56,7 @@ class KanbanProvider(Provider):
             status = model.text(row["status"])
             cards.append(model.card(
                 source=name, kind=self.kind, id=row["id"], title=row["title"], column=COLUMN.get(status, status),
-                status=status, priority=row["priority"] or "", tags=[model.text(row["tenant"])] if row["tenant"] else [],
+                status=status, priority=row["priority"], tags=[model.text(row["tenant"])] if row["tenant"] else [],
                 assignee=row["assignee"] or row["claim_lock"],
                 blocked=(model.text(row["last_failure_error"]) or "blocked") if status == "blocked" else None,
                 created=row["created_at"], updated=max(stamps) if stamps else None,

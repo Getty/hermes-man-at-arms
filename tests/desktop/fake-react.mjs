@@ -5,7 +5,7 @@
 // context providers (a context gives its default). A hook the page needs and this file lacks fails the
 // link with "does not provide an export named": ask the test writer (tests/ is not the worker's).
 //
-// Refs (card k131): a host node with a `ref` prop (a ref object or a function) gets a stand-in for its DOM
+// Refs (from hermes-claude-code-sessions): a host node with a `ref` prop (a ref object or a function) gets a stand-in for its DOM
 // element, one per ref object, kept across renders: `{ scrollTop, scrollHeight, clientHeight }`. At every
 // render, before the effects run, `scrollHeight` is set to PX_PER_TEXT for each text in the node's subtree
 // (what the real DOM does when the content grows) and `clientHeight` stays what the test set (300 at

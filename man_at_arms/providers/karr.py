@@ -14,6 +14,8 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +28,9 @@ NO_WINDOW = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW: no flashin
 
 
 def _git(repo: Path, args: list[str], stdin: bytes | None = None) -> bytes:
-    env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in ("GIT_EXEC_PATH",)}
+    # LC_ALL=C: git's messages are compared as text below, whatever the user's language
+    env.update({"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "LANGUAGE": "C"})
     proc = subprocess.run(["git", "-C", str(repo), *args], input=stdin, capture_output=True,
                           timeout=GIT_TIMEOUT_S, creationflags=NO_WINDOW, env=env)
     if proc.returncode != 0:
@@ -43,14 +47,16 @@ def _read_blobs(repo: Path, specs: list[str]) -> dict[str, bytes]:
         nl = out.index(b"\n", pos)
         parts = out[pos:nl].decode("utf-8", "replace").split()
         pos = nl + 1
-        if len(parts) == 3 and parts[1] == "blob":
+        if len(parts) == 3:  # `<oid> <type> <size>`; any type has its content and a newline after it
             size = int(parts[2])
-            blobs[spec] = out[pos:pos + size]
-            pos += size + 1  # the blob and the newline after it
+            if parts[1] == "blob":
+                blobs[spec] = out[pos:pos + size]
+            pos += size + 1
     return blobs
 
 
 _yaml = None
+_yaml_lock = threading.Lock()  # ruamel's loader keeps state: one parse at a time
 
 
 def _load_yaml(src: str) -> Any:
@@ -65,7 +71,8 @@ def _load_yaml(src: str) -> Any:
             import yaml  # PyYAML, when ruamel is not there
 
             _yaml = yaml.safe_load
-    return _yaml(src)
+    with _yaml_lock:
+        return _yaml(src)
 
 
 def front_matter(raw: bytes) -> tuple[dict[str, Any], str]:
@@ -90,13 +97,25 @@ def _card(hub: str, number: str, meta: dict[str, Any], body: str) -> dict[str, A
         created=meta.get("created"), updated=meta.get("updated"), claimed_at=meta.get("claimed_at"), body=body)
 
 
+_cache: dict[tuple[str, str], tuple[tuple, tuple[list[dict[str, Any]], int]]] = {}  # (hub, path) -> (refs, result)
+
+
 def read_repo(hub: str, path: str) -> tuple[list[dict[str, Any]], int] | None:
-    """The cards of one checkout and the number of unreadable ones; None when it has no karr cards."""
+    """The cards of one checkout and the number of unreadable ones; None when it has no karr cards.
+
+    The parse is the slow part: a checkout whose refs (name and commit) did not change since the last
+    read answers from memory."""
     repo = Path(path)
-    refs = _git(repo, ["for-each-ref", "--format=%(refname)", "refs/karr/tasks/"]).decode().split()
-    refs = [r for r in refs if CARD_REF.fullmatch(r)]
-    if not refs:
+    lines = _git(repo, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/karr/tasks/"]).decode().splitlines()
+    pairs = sorted(tuple(line.split(" ", 1)) for line in lines if " " in line)
+    pairs = [(oid, r) for oid, r in pairs if CARD_REF.fullmatch(r)]
+    if not pairs:
         return None
+    key = (hub, os.path.normcase(os.path.abspath(path)))
+    hit = _cache.get(key)
+    if hit and hit[0] == tuple(pairs):
+        return hit[1]
+    refs = [r for _, r in pairs]
     specs = [f"{r}:data" for r in refs]
     blobs = _read_blobs(repo, specs)
     cards: list[dict[str, Any]] = []
@@ -107,6 +126,7 @@ def read_repo(hub: str, path: str) -> tuple[list[dict[str, Any]], int] | None:
             cards.append(_card(hub, CARD_REF.fullmatch(ref).group(1), meta, body))
         except Exception:
             bad += 1
+    _cache[key] = (tuple(pairs), (cards, bad))
     return cards, bad
 
 
@@ -120,17 +140,25 @@ def hub_list(entry: dict[str, Any]) -> list[dict[str, Any]]:
             seen.add(key)
             hubs.append({"name": name, "path": path, **extra})
 
-    hub_entries = list(entry.get("hubs") or [])
-    scan = list(entry.get("scan") or [])
+    hub_entries = entry.get("hubs") or []
+    scan = entry.get("scan") or []
+    if isinstance(scan, str):
+        scan = [scan]
+    if not isinstance(hub_entries, list) or not isinstance(scan, list):
+        raise ValueError("`hubs` and `scan` must be lists")
+    hub_entries = [{"path": h} if isinstance(h, str) else h for h in hub_entries]
+    for h in hub_entries:
+        if not isinstance(h, dict) or not h.get("path"):
+            raise ValueError(f"a hub needs a `path`: {h!r}")
     if not hub_entries and not scan:  # the default: where Hermes runs, plus the environment's folders
         hub_entries = [{"path": os.getcwd(), "optional": True}]
         scan = [p for p in os.environ.get("MAN_AT_ARMS_SCAN", "").split(os.pathsep) if p]
     for hub in hub_entries:
-        path = str(hub["path"])
+        path = os.path.expanduser(str(hub["path"]))
         add(str(hub.get("name") or Path(path).name), path, optional=bool(hub.get("optional")))
     for root in scan:
         try:
-            children = sorted(Path(root).iterdir())
+            children = sorted(Path(os.path.expanduser(str(root))).iterdir())
         except OSError:
             continue
         for child in children:
@@ -143,26 +171,32 @@ class KarrProvider(Provider):
     kind = "karr"
 
     def read(self, entry: dict[str, Any], ctx: Context) -> list[Result]:
-        results: list[Result] = []
-        for hub in hub_list(entry):
-            name, path, optional = hub["name"], hub["path"], hub.get("optional")
-            try:
-                if not Path(path).is_dir():
-                    if optional:
-                        continue
-                    raise FileNotFoundError(f"{path} not found")
-                found = read_repo(name, path)
-                if found is None:
-                    if optional:
-                        continue
-                    raise RuntimeError("no refs/karr/tasks in this checkout")
-                cards, bad = found
-                results.append(Result(name, self.kind, cards, f"{bad} card(s) could not be read" if bad else None, path))
-            except Exception as exc:
-                if optional and "not a git repository" in str(exc):
-                    continue
-                results.append(Result(name, self.kind, [], model.text(exc) or exc.__class__.__name__, path))
-        return results
+        hubs = hub_list(entry)
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            return [r for r in pool.map(self._one, hubs) if r is not None]
+
+    def _one(self, hub: dict[str, Any]) -> Result | None:
+        name, path, optional = hub["name"], hub["path"], hub.get("optional")
+        try:
+            if not Path(path).is_dir():
+                if optional:
+                    return None
+                raise FileNotFoundError(f"{path} not found")
+            found = read_repo(name, path)
+            if found is None:
+                if optional:
+                    return None
+                raise RuntimeError("no refs/karr/tasks in this checkout")
+            cards, bad = found
+            return Result(name, self.kind, cards, f"{bad} card(s) could not be read" if bad else None, path)
+        except FileNotFoundError as exc:
+            if optional and "git" in str(exc) and "not found" not in str(exc):  # no git program: no karr refs either
+                return None
+            return Result(name, self.kind, [], model.text(exc) or "FileNotFoundError", path)
+        except Exception as exc:
+            if optional and "not a git repository" in str(exc):
+                return None
+            return Result(name, self.kind, [], model.text(exc) or exc.__class__.__name__, path)
 
 
 register(KarrProvider())
