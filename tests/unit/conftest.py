@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -8,10 +9,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 
 def git(repo, *args, stdin=None):
-    return subprocess.run(["git", "-C", str(repo), *args], input=stdin, check=True, capture_output=True,
-                          text=True, env={"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-                                          "GIT_COMMITTER_EMAIL": "t@t", "PATH": __import__("os").environ["PATH"],
-                                          "HOME": str(repo)}).stdout.strip()
+    """Run git for a fixture. Bytes in and out: in text mode Windows turns the LF on stdin into CRLF, which
+    `mktree` takes as part of the file name."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k == "GIT_EXEC_PATH"}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@t")
+    proc = subprocess.run(["git", "-C", str(repo), *args], input=None if stdin is None else stdin.encode("utf-8"),
+                          check=True, capture_output=True, env=env)
+    return proc.stdout.decode("utf-8").strip()
 
 
 def add_karr_card(repo, number, front, body="body text"):
@@ -40,3 +45,6 @@ def clean_env(monkeypatch, tmp_path):
     for var in ("MAN_AT_ARMS_CONFIG", "MAN_AT_ARMS_SCAN"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "home"))
+    # an empty user home: the machine's global git config reaches neither the fixtures nor the provider's git
+    for var in ("HOME", "USERPROFILE", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(var, str(tmp_path / "userhome"))

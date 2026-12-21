@@ -27,12 +27,19 @@ GIT_TIMEOUT_S = 20
 NO_WINDOW = 0x08000000 if os.name == "nt" else 0  # CREATE_NO_WINDOW: no flashing console on Windows
 
 
+class GitMissing(RuntimeError):
+    pass
+
+
 def _git(repo: Path, args: list[str], stdin: bytes | None = None) -> bytes:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_") or k in ("GIT_EXEC_PATH",)}
     # LC_ALL=C: git's messages are compared as text below, whatever the user's language
     env.update({"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "LANGUAGE": "C"})
-    proc = subprocess.run(["git", "-C", str(repo), *args], input=stdin, capture_output=True,
-                          timeout=GIT_TIMEOUT_S, creationflags=NO_WINDOW, env=env)
+    try:
+        proc = subprocess.run(["git", "-C", str(repo), *args], input=stdin, capture_output=True,
+                              timeout=GIT_TIMEOUT_S, creationflags=NO_WINDOW, env=env)
+    except FileNotFoundError as exc:  # no git program; on Windows the error does not name the file
+        raise GitMissing("git not found on PATH") from exc
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.decode("utf-8", "replace").strip() or f"git exited {proc.returncode}")
     return proc.stdout
@@ -189,12 +196,8 @@ class KarrProvider(Provider):
                 raise RuntimeError("no refs/karr/tasks in this checkout")
             cards, bad = found
             return Result(name, self.kind, cards, f"{bad} card(s) could not be read" if bad else None, path)
-        except FileNotFoundError as exc:
-            if optional and "git" in str(exc) and "not found" not in str(exc):  # no git program: no karr refs either
-                return None
-            return Result(name, self.kind, [], model.text(exc) or "FileNotFoundError", path)
         except Exception as exc:
-            if optional and "not a git repository" in str(exc):
+            if optional and (isinstance(exc, GitMissing) or "not a git repository" in str(exc)):
                 return None
             return Result(name, self.kind, [], model.text(exc) or exc.__class__.__name__, path)
 

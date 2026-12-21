@@ -151,3 +151,22 @@ def test_kanban_integer_priority(tmp_path):
     db.commit(); db.close()
     [res] = kanban.KanbanProvider().read({"db": str(tmp_path / "k.db")}, Context())
     assert res.cards[0]["priority"] == "high"
+
+
+def test_karr_without_git_needs_no_file_name_in_the_error(tmp_path, monkeypatch):
+    def no_git(*args, **kwargs):  # Windows: CreateProcess' FileNotFoundError does not say which file
+        raise FileNotFoundError(2, "The system cannot find the file specified")
+
+    monkeypatch.setattr(karr.subprocess, "run", no_git)
+    assert karr.KarrProvider().read({"hubs": [{"path": str(tmp_path), "optional": True}]}, Context()) == []
+    [res] = karr.KarrProvider().read({"hubs": [{"path": str(tmp_path)}]}, Context())
+    assert res.cards == [] and "git not found" in res.error
+
+
+def test_karr_fixture_writes_lf_and_utf8(karr_repo):
+    add_karr_card(karr_repo, 30, "id: 30\ntitle: Gr\u00fc\u00dfe \u2013 \u65e5\u672c\nstatus: todo", "line one\nline two")
+    assert git(karr_repo, "ls-tree", "--name-only", "refs/karr/tasks/30/data") == "data"
+    karr._cache.clear()
+    cards, bad = karr.read_repo("hub", str(karr_repo))
+    card = next(c for c in cards if c["id"] == "k30")
+    assert bad == 0 and card["title"] == "Gr\u00fc\u00dfe \u2013 \u65e5\u672c" and card["body"] == "line one\nline two"
