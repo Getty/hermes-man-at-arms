@@ -1,0 +1,9 @@
+{
+  "name": "man-at-arms",
+  "label": "man-at-arms",
+  "description": "Backend of the man-at-arms page: cards of the configured board sources, read only.",
+  "api": "plugin_api.py",
+  "tab": {
+    "hidden": true
+  }
+}

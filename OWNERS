@@ -1,0 +1,13 @@
+# write ownership: one <path><TAB><owner> per line; longest match wins
+.claude/	main
+CLAUDE.md	main
+OWNERS	main
+.gitignore	main
+.gitattributes	main
+docs/	main
+README.md	mara-worker
+man_at_arms/	mara-worker
+Makefile	mara-worker
+pytest.ini	mara-worker
+tests/	mara-test-writer
+Changes	mara-release-manager

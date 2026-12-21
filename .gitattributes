@@ -1,0 +1,2 @@
+# LF in every checkout (Git for Windows sets core.autocrlf=true): the tests byte-compare their files.
+* text=auto eol=lf

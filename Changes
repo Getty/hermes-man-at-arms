@@ -1,0 +1,7 @@
+Revision history for hermes-man-at-arms
+
+{{$NEXT}}
+  - First version: a man-at-arms page in Hermes Desktop with the cards of
+    configurable board sources as columns and who works on what.
+  - Providers: karr (default when karr refs exist, read from git), Hermes
+    kanban (read only), jsonfile. Sources come from the config.

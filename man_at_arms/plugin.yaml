@@ -1,0 +1,16 @@
+name: man-at-arms
+label: man-at-arms
+version: 0.1.0
+description: "A tasks page in Hermes Desktop: cards of configurable board sources (karr, Hermes kanban, more) as columns, and who works on what."
+kind: standalone
+requires_hermes: ">=1.0.7"
+config_schema:
+  sources:
+    type: list
+    label: "Board sources"
+    description: "List of sources, each {kind, name, ...}. kinds: karr {hubs:[{name,path,optional}], scan:[folder,...]}, kanban {db}, jsonfile {path}. Empty or unset: karr (auto when refs/karr/tasks exist in the scanned folders) and Hermes kanban."
+    default: []
+  done_limit:
+    type: integer
+    label: "Done cards shown per source"
+    default: 12

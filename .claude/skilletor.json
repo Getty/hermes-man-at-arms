@@ -1,0 +1,22 @@
+{
+  "sources": {
+    "getty": {
+      "git": "https://github.com/Getty/skills.git"
+    },
+    "karr": {
+      "git": "https://github.com/Getty/karr.git"
+    }
+  },
+  "install": {
+    "bundles": [
+      "getty-house@getty"
+    ],
+    "skills": [
+      "kanban-issues-karr-ticket@karr",
+      "kanban-issues-karr-coordination@karr",
+      "hermes-plugin-engineering@getty",
+      "hermes-agent-docs@getty",
+      "claude-cross-session@getty"
+    ]
+  }
+}
