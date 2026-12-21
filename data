@@ -1,0 +1,13 @@
+---
+claimed_at: 2026-12-21T06:31:05Z
+claimed_by: hub-session
+class: standard
+created: 2026-12-21T06:31:05Z
+id: 3
+priority: medium
+status: review
+title: 'First version: providers karr, kanban, jsonfile; page; tests'
+updated: 2026-12-21T06:31:05Z
+---
+
+From hub card k40. Pending independent review.
