@@ -11,3 +11,5 @@ Makefile	mara-worker
 pytest.ini	mara-worker
 tests/	mara-test-writer
 Changes	mara-release-manager
+LICENSE	main
+assets/	main

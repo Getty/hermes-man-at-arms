@@ -16,6 +16,7 @@ Revision history for hermes-man-at-arms
   - Errors are plain sentences, with the technical text behind Details.
   - Two cards with the same source name and id no longer get mixed up.
   - docs/configuration.md describes every configuration key and rule.
+  - Licensed under the Artistic License 2.0.
   - The read interval is configurable (poll_seconds, default 60, at least 15);
     the cards a chat message shows share one read.
   - Far fewer git processes: an unchanged checkout starts none, a changed one
