@@ -1,9 +1,10 @@
 """karr: the boards of local git checkouts, read straight from the object store.
 
 A karr card is the commit `refs/karr/tasks/<n>/data`, whose tree holds one file `data`: YAML front matter
-(id, status, priority, tags, claimed_by, ...) plus a text body. Read with `git for-each-ref` and one
-`git cat-file --batch` per checkout; nothing is fetched, synced or written (a card moved on another
-machine shows after the next `karr sync` here). No karr program, no Perl.
+(id, status, priority, tags, claimed_by, ...) plus a text body. The refs are read from the files (gitrefs.py),
+so an unchanged checkout starts no git process and a changed one exactly one, `git cat-file --batch`; `git
+for-each-ref` only where the files cannot be trusted. Nothing is fetched, synced or written (a card moved on
+another machine shows after the next `karr sync` here). No karr program, no Perl.
 
 Entry: `{kind: karr, hubs: [{name, path, optional}], scan: [folder, ...]}`. `scan` lists the git children
 of a folder that carry karr refs. Without hubs and scan the entry reads the current working directory's
@@ -13,13 +14,14 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from .. import model
+from .. import gitrefs, model
 from . import Context, Provider, Result, register
 
 CARD_REF = re.compile(r"refs/karr/tasks/(\d+)/data")
@@ -107,15 +109,25 @@ def _card(hub: str, number: str, meta: dict[str, Any], body: str) -> dict[str, A
 _cache: dict[tuple[str, str], tuple[tuple, tuple[list[dict[str, Any]], int]]] = {}  # (hub, path) -> (refs, result)
 
 
+def _refs(repo: Path) -> list[tuple[str, str]]:
+    """(oid, refname) of the card refs, sorted."""
+    # without a git program the files are not looked at: the caller shall hear that git is missing
+    pairs = gitrefs.read(repo) if shutil.which("git") else None
+    if pairs is gitrefs.NOT_A_REPOSITORY:
+        raise RuntimeError("fatal: not a git repository (or any of the parent directories): .git")
+    if pairs is None:
+        out = _git(repo, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/karr/tasks/"]).decode()
+        pairs = [tuple(line.split(" ", 1)) for line in out.splitlines() if " " in line]
+    return sorted((oid, ref) for oid, ref in pairs if CARD_REF.fullmatch(ref))
+
+
 def read_repo(hub: str, path: str) -> tuple[list[dict[str, Any]], int] | None:
     """The cards of one checkout and the number of unreadable ones; None when it has no karr cards.
 
     The parse is the slow part: a checkout whose refs (name and commit) did not change since the last
     read answers from memory."""
     repo = Path(path)
-    lines = _git(repo, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/karr/tasks/"]).decode().splitlines()
-    pairs = sorted(tuple(line.split(" ", 1)) for line in lines if " " in line)
-    pairs = [(oid, r) for oid, r in pairs if CARD_REF.fullmatch(r)]
+    pairs = _refs(repo)
     if not pairs:
         return None
     key = (hub, os.path.normcase(os.path.abspath(path)))
@@ -123,7 +135,7 @@ def read_repo(hub: str, path: str) -> tuple[list[dict[str, Any]], int] | None:
     if hit and hit[0] == tuple(pairs):
         return hit[1]
     refs = [r for _, r in pairs]
-    specs = [f"{r}:data" for r in refs]
+    specs = [f"{oid}:data" for oid, _ in pairs]  # by commit: the cached cards are those of these refs
     blobs = _read_blobs(repo, specs)
     cards: list[dict[str, Any]] = []
     bad = 0
@@ -162,7 +174,7 @@ def hub_list(entry: dict[str, Any]) -> list[dict[str, Any]]:
         scan = [p for p in os.environ.get("MAN_AT_ARMS_SCAN", "").split(os.pathsep) if p]
     for hub in hub_entries:
         path = os.path.expanduser(str(hub["path"]))
-        add(str(hub.get("name") or Path(path).name), path, optional=bool(hub.get("optional")))
+        add(str(hub.get("name") or Path(path).name), path, optional=bool(hub.get("optional")), entry=hub)
     for root in scan:
         try:
             children = sorted(Path(os.path.expanduser(str(root))).iterdir())
@@ -195,7 +207,8 @@ class KarrProvider(Provider):
                     return None
                 raise RuntimeError("no refs/karr/tasks in this checkout")
             cards, bad = found
-            return Result(name, self.kind, cards, f"{bad} card(s) could not be read" if bad else None, path)
+            return Result(name, self.kind, cards, f"{bad} card(s) could not be read" if bad else None, path,
+                          hub.get("entry"))
         except Exception as exc:
             if optional and (isinstance(exc, GitMissing) or "not a git repository" in str(exc)):
                 return None

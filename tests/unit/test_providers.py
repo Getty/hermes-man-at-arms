@@ -158,6 +158,7 @@ def test_karr_without_git_needs_no_file_name_in_the_error(tmp_path, monkeypatch)
         raise FileNotFoundError(2, "The system cannot find the file specified")
 
     monkeypatch.setattr(karr.subprocess, "run", no_git)
+    monkeypatch.setattr(karr.shutil, "which", lambda name: None)
     assert karr.KarrProvider().read({"hubs": [{"path": str(tmp_path), "optional": True}]}, Context()) == []
     [res] = karr.KarrProvider().read({"hubs": [{"path": str(tmp_path)}]}, Context())
     assert res.cards == [] and "git not found" in res.error

@@ -33,11 +33,18 @@ A config lives in the first of: the file named by `MAN_AT_ARMS_CONFIG`; `<HERMES
 ```json
 {
   "done_limit": 12,
+  "poll_seconds": 120,
+  "default_tab": "Other",
+  "tabs": [
+    { "name": "Hermes", "color": "accent", "tags": ["hermes"], "title": ["hermes"] },
+    { "name": "Homelab", "color": "#7a5" },
+    { "name": "Other" }
+  ],
   "sources": [
-    { "kind": "karr", "hubs": [ { "name": "ops", "path": "/srv/ops" },
+    { "kind": "karr", "tab": "Homelab", "hubs": [ { "name": "ops", "path": "/srv/ops", "tab": ["Hermes", "Homelab"] },
                                 { "path": "C:\\dev\\other", "optional": true } ],
                        "scan": ["/home/me/dev"] },
-    { "kind": "kanban", "name": "hermes" },
+    { "kind": "kanban", "name": "hermes", "tab": "Hermes" },
     { "kind": "jsonfile", "name": "extra", "path": "/home/me/cards.json" }
   ]
 }
@@ -45,7 +52,26 @@ A config lives in the first of: the file named by `MAN_AT_ARMS_CONFIG`; `<HERMES
 
 `optional: true`: a source that is absent is left out silently; otherwise it shows as an error on the page and
 the other sources still answer. `scan` includes the git checkouts below a folder that carry karr refs.
-`done_limit`: how many done cards each source sends (newest first).
+`done_limit`: how many done cards each source sends (newest first). `poll_seconds`: how often an open page reads
+again (default 60, at least 15). Only an open page polls, and not while its window is hidden. A `::task` card in
+a chat message reads once when it is shown, also with the page closed (cards shown together share the read).
+
+### Tabs
+
+With `tabs` the page has a tab bar: `All` with every card, then the tabs in this order, each with its number of
+cards. The source buttons filter within the chosen tab, and the tab is remembered. Without `tabs` there is no bar.
+
+- A card is in the tabs its source names with `tab` (a name or a list), in every kind of source. A karr hub may
+  name its own `tab`, which replaces the entry's; checkouts found by `scan` get the entry's.
+- A card is also in every tab whose rule matches: `tags` (a whole tag) or `title` (a part of the title), upper and
+  lower case alike.
+- A card with no tab is only under `All`, and in `default_tab` when that names a configured tab.
+- `color` is one of `accent`, `red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `warm`, `gray` (the
+  theme's colours), a theme variable `--ui-...`, or `#hex`, `rgb()`, `hsl()`.
+- A mistake (an unknown tab name, a name twice, a tab called `All`, a wrong type or colour) is shown on the page;
+  the cards stay.
+
+Counts and tabs cover the cards the sources send: done cards beyond `done_limit` are in none of them.
 
 ## Develop
 

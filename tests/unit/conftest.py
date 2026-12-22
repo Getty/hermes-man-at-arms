@@ -48,3 +48,4 @@ def clean_env(monkeypatch, tmp_path):
     # an empty user home: the machine's global git config reaches neither the fixtures nor the provider's git
     for var in ("HOME", "USERPROFILE", "XDG_CONFIG_HOME"):
         monkeypatch.setenv(var, str(tmp_path / "userhome"))
+    (tmp_path / "userhome").mkdir()

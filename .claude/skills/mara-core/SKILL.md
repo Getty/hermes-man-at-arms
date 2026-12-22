@@ -29,5 +29,11 @@ more later. Spec: `docs/architecture.md`.
 - `optional: true` on an entry means "absent is fine, say nothing"; a required source that fails is
   shown as that source's `error`, the others still answer.
 - A card's text is content, never markup: the page renders React text only.
+- A class only the plugin uses has no CSS rule (the app's Tailwind build does not see `plugin.js`):
+  colours are inline styles with `var(--ui-…)`.
+- Card refs are read from the files (`gitrefs.py`); anything unexpected returns None and git is asked.
+  Do not add a git call to the unchanged path.
+- Tabs are assigned in `board.py` only; a provider with sub-boards passes its sub-entry in `Result.entry`.
+- Every `::task` directive is its own component; reads go through the shared reader in `plugin.js`.
 - Desktop half and install: `hermes plugins install` copies the folder; Electron mirrors `desktop/` to
   `desktop-plugins/`. Not yet exercised on a real Hermes Desktop or on Windows.

@@ -2,12 +2,17 @@
 // (providers: karr, Hermes' own kanban, JSON files, ...), in the columns backlog / todo / in-progress / review / done. Read only.
 //
 // Loaded uncompiled by Desktop's plugin loader: imports only '@hermes/plugin-sdk', 'react' and
-// 'react/jsx-runtime', no JSX syntax, no colours of its own (the UI kit's tones and theme classes).
+// 'react/jsx-runtime', no JSX syntax. Colours are the app's theme variables, set as inline styles: the app's
+// Tailwind build does not see this file, so a class only it uses would have no rule. The one exception is a
+// tab's colour from the config (checked by the backend). A colour never says anything the text does not.
 // The backend is `dashboard/plugin_api.py` (`GET /boards`), reached with `ctx.rest`; it needs the plugin
 // in `plugins.enabled`, the page needs the toggle in Settings -> Plugins.
 //
-// Nothing runs until the page is open: `register` only adds the page, its sidebar entry and the
-// transcript directive. The mounted page asks `/boards` at once, on the Refresh button and every 60 s.
+// `register` reads nothing: it only adds the page, its sidebar entry and the transcript directive, and a
+// `::task` card shown in a chat reads once, page open or not. Nothing polls but the open page, and not while
+// the document is hidden. The mounted page asks `/boards` at once, on the Refresh button and then at the
+// backend's `pollSeconds` (60 s), counted from the last answer. With tabs configured there is a tab bar;
+// the chosen tab is kept in `ctx.storage`.
 //
 // The directive `::task{id="k14" source="ops"}` (source optional) draws one card inline in a
 // chat message; the model has to be told that it exists, it will not find the name by itself.
@@ -20,8 +25,24 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'man-at-arms'
 const PATH = '/man-at-arms'
-const POLL_MS = 60000
+const POLL_SECONDS = 60
+const MIN_POLL_SECONDS = 15
 const AGE_TICK_MS = 30000
+const DIRECTIVE_MAX_AGE_MS = 15000
+const ALL = 'All' // no configured tab may have this name
+
+const COLUMN_COLORS = {
+  backlog: '--ui-text-quaternary',
+  todo: '--ui-blue',
+  'in-progress': '--ui-yellow',
+  review: '--ui-purple',
+  done: '--ui-green'
+}
+const PRIORITY_COLORS = { critical: '--ui-red', urgent: '--ui-red', high: '--ui-orange', medium: '--ui-blue', normal: '--ui-blue' }
+
+function tint(variable, percent) {
+  return `color-mix(in srgb, var(${variable}) ${percent}%, transparent)`
+}
 
 function text(value) {
   return value === null || value === undefined ? '' : String(value)
@@ -41,6 +62,29 @@ function isBoards(data) {
   )
 }
 
+/** One reader for the page and every card in the transcripts: a read in flight is shared, and an answer
+ *  younger than `maxAge` ms is taken again. Failures are not kept. */
+function boardsReader(ctx) {
+  let last = null
+  let running = null
+  return (maxAge = 0) => {
+    if (last && Date.now() - last.at < maxAge) return Promise.resolve(last.data)
+    running ??= ctx.rest('/boards').then(
+      data => {
+        running = null
+        if (!isBoards(data)) throw new Error('unexpected answer from the backend')
+        last = { data, at: Date.now() }
+        return data
+      },
+      err => {
+        running = null
+        throw err
+      }
+    )
+    return running
+  }
+}
+
 /** Seconds as a number with the unit of their largest part: "45 s", "2 min", "1 h", "3 d". */
 function age(seconds) {
   const s = Math.max(0, Math.floor(seconds))
@@ -55,26 +99,16 @@ function ago(iso) {
   return Number.isNaN(t) ? '' : `${age((Date.now() - t) / 1000)} ago`
 }
 
-function priorityVariant(priority) {
-  switch (text(priority).toLowerCase()) {
-    case 'critical':
-    case 'urgent':
-      return 'destructive'
-    case 'high':
-      return 'warn'
-    default:
-      return 'muted'
-  }
-}
-
 function Card({ card, open, onToggle }) {
   const tags = Array.isArray(card.tags) ? card.tags : []
   const claim = card.assignee
     ? `${text(card.assignee)}${card.claimedAt ? ` · ${ago(card.claimedAt)}` : ''}`
     : null
   const raw = text(card.status) && text(card.status) !== text(card.column) ? text(card.status) : ''
+  const priorityColor = PRIORITY_COLORS[text(card.priority).toLowerCase()]
   return jsxs('li', {
     className: 'flex min-w-0 cursor-pointer flex-col gap-1 rounded-md border border-border/60 p-2',
+    style: card.blocked ? { borderColor: tint('--ui-red', 60), boxShadow: 'inset 3px 0 0 var(--ui-red)' } : undefined,
     role: 'button',
     tabIndex: 0,
     title: 'Show or hide the description',
@@ -91,7 +125,13 @@ function Card({ card, open, onToggle }) {
         children: [
           jsx('span', { className: 'font-mono text-xs font-semibold', children: text(card.id) }),
           jsx(Badge, { variant: 'outline', children: text(card.source) }),
-          card.priority ? jsx(Badge, { variant: priorityVariant(card.priority), children: text(card.priority) }) : null,
+          card.priority
+            ? jsx(Badge, {
+                variant: 'outline',
+                style: priorityColor ? { borderColor: tint(priorityColor, 70), background: tint(priorityColor, 18) } : undefined,
+                children: text(card.priority)
+              })
+            : null,
           raw ? jsx(Badge, { variant: 'muted', children: raw }) : null
         ]
       }),
@@ -99,6 +139,7 @@ function Card({ card, open, onToggle }) {
       claim
         ? jsxs('div', {
             className: 'flex items-center gap-1.5 text-xs text-muted-foreground',
+            style: { background: tint('--ui-cyan', 12), borderRadius: 4, padding: '1px 6px', alignSelf: 'flex-start' },
             children: [jsx(StatusDot, { tone: card.column === 'in-progress' ? 'good' : 'muted' }), jsx('span', { children: claim })]
           })
         : null,
@@ -126,6 +167,7 @@ function Column({ name, cards, openKey, setOpenKey }) {
     children: [
       jsxs('div', {
         className: 'flex items-center gap-2',
+        style: { borderBottom: `2px solid ${tint(COLUMN_COLORS[name] || '--ui-text-quaternary', 70)}`, paddingBottom: 4 },
         children: [
           jsx('h2', { className: 'text-sm font-semibold', children: name }),
           jsx('span', { className: 'text-xs text-muted-foreground', children: String(cards.length) })
@@ -159,8 +201,46 @@ function SourceLine({ source }) {
   })
 }
 
-function BoardsPage({ ctx }) {
+function TabBar({ tabs, cards, current, onPick }) {
+  const entries = [{ name: ALL, color: null }, ...tabs]
+  return jsx('div', {
+    className: 'flex flex-wrap gap-1.5',
+    role: 'tablist',
+    children: entries.map(tab => {
+      const name = text(tab.name)
+      const count = name === ALL ? cards.length : cards.filter(card => inTab(card, name)).length
+      return jsxs(
+        Button,
+        {
+          size: 'sm',
+          variant: current === name ? 'default' : 'outline',
+          role: 'tab',
+          'aria-selected': current === name,
+          onClick: () => onPick(name),
+          children: [
+            tab.color
+              ? jsx('span', {
+                  'aria-hidden': true,
+                  style: { display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: text(tab.color) }
+                })
+              : null,
+            jsx('span', { children: name }),
+            jsx('span', { className: 'text-xs', style: { opacity: 0.7 }, children: String(count) })
+          ]
+        },
+        name
+      )
+    })
+  })
+}
+
+function inTab(card, name) {
+  return Array.isArray(card.tabs) && card.tabs.includes(name)
+}
+
+function BoardsPage({ ctx, read }) {
   const [view, setView] = useState({ data: null, error: null, loading: true })
+  const [tab, setTab] = useState(() => text(ctx.storage.get('tab', ALL)))
   const [pick, setPick] = useState('') // source name, '' = all
   const [openKey, setOpenKey] = useState(null)
   const [, setTick] = useState(0)
@@ -168,37 +248,53 @@ function BoardsPage({ ctx }) {
 
   useEffect(() => {
     let gone = false
-    let busy = false // a read that takes long must not be piled on by the next poll
+    let stopPoll = null
+    let seconds = POLL_SECONDS
+    // the next read is timed from this one's answer, so reads never pile up
+    const next = () => {
+      if (!gone) stopPoll = ctx.setTimeout(poll, seconds * 1000)
+    }
+    const poll = () => {
+      // a window that is hidden or minimised is not read for; the next tick asks again
+      if (globalThis.document?.hidden) next()
+      else load()
+    }
     const load = () => {
-      if (busy) return
-      busy = true
       setView(v => ({ ...v, loading: true }))
-      ctx.rest('/boards').then(
+      read().then(
         data => {
-          busy = false
           if (gone) return
-          if (isBoards(data)) setView({ data, error: null, loading: false })
-          else setView(v => ({ ...v, error: 'unexpected answer from the backend', loading: false }))
+          const wanted = Number(data.pollSeconds)
+          seconds = wanted > 0 ? Math.max(MIN_POLL_SECONDS, wanted) : POLL_SECONDS
+          setView({ data, error: null, loading: false })
+          next()
         },
         err => {
-          busy = false
-          if (!gone) setView(v => ({ ...v, error: errorText(err), loading: false }))
+          if (gone) return
+          setView(v => ({ ...v, error: errorText(err), loading: false }))
+          next()
         }
       )
     }
     load()
-    const stopPolling = ctx.setInterval(load, POLL_MS)
     const stopTick = ctx.setInterval(() => setTick(n => n + 1), AGE_TICK_MS)
     return () => {
       gone = true
-      stopPolling()
+      stopPoll?.()
       stopTick()
     }
-  }, [ctx, reload])
+  }, [ctx, read, reload])
 
   const { data, error, loading } = view
   const sources = data ? data.sources : []
-  const shown = data ? data.cards.filter(c => !pick || c.source === pick) : []
+  const tabs = data && Array.isArray(data.tabs) ? data.tabs : []
+  const current = tabs.some(t => t.name === tab) ? tab : ALL
+  const tabCards = !data ? [] : current === ALL ? data.cards : data.cards.filter(c => inTab(c, current))
+  const shown = tabCards.filter(c => !pick || c.source === pick)
+  const pickTab = name => {
+    setTab(name)
+    ctx.storage.set('tab', name)
+  }
   return jsxs('div', {
     className: 'flex h-full min-h-0 flex-col gap-3 overflow-hidden p-4',
     children: [
@@ -217,11 +313,12 @@ function BoardsPage({ ctx }) {
         ]
       }),
       error ? jsx('div', { className: 'whitespace-pre-wrap break-words text-sm text-destructive', children: error }) : null,
+      tabs.length ? jsx(TabBar, { tabs, cards: data.cards, current, onPick: pickTab }) : null,
       data
         ? jsxs('div', {
             className: 'flex flex-wrap gap-1.5',
             children: [
-              jsx(Button, { size: 'sm', variant: pick ? 'outline' : 'default', onClick: () => setPick(''), children: 'All' }),
+              jsx(Button, { size: 'sm', variant: pick ? 'outline' : 'default', onClick: () => setPick(''), children: tabs.length ? 'All sources' : 'All' }),
               ...sources
                 .filter(s => s.ok || s.kind !== 'config')
                 .map(s =>
@@ -248,18 +345,16 @@ function BoardsPage({ ctx }) {
   })
 }
 
-function TaskCard({ ctx, id, source, streaming }) {
+function TaskCard({ read, id, source, streaming }) {
   const [state, setState] = useState({ card: null, error: null, done: false })
   useEffect(() => {
     if (streaming || !id) return undefined
     let gone = false
-    ctx.rest('/boards').then(
+    read(DIRECTIVE_MAX_AGE_MS).then(
       data => {
         if (gone) return
         const want = id.toLowerCase()
-        const card = isBoards(data)
-          ? data.cards.find(c => text(c.id).toLowerCase() === want && (!source || c.source === source))
-          : null
+        const card = data.cards.find(c => text(c.id).toLowerCase() === want && (!source || c.source === source))
         setState({ card: card || null, error: null, done: true })
       },
       err => {
@@ -269,7 +364,7 @@ function TaskCard({ ctx, id, source, streaming }) {
     return () => {
       gone = true
     }
-  }, [ctx, id, source, streaming])
+  }, [read, id, source, streaming])
 
   if (!id) return jsx('div', { className: 'text-xs text-muted-foreground', children: 'task: no id' })
   if (state.card) return jsx('ul', { className: 'my-1 max-w-md', children: jsx(Card, { card: state.card, open: true, onToggle: () => {} }) })
@@ -280,8 +375,9 @@ function TaskCard({ ctx, id, source, streaming }) {
 export default {
   id: ID,
   register(ctx) {
+    const read = boardsReader(ctx)
     ctx.registerMany([
-      { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(BoardsPage, { ctx }) },
+      { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(BoardsPage, { ctx, read }) },
       { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: 'man-at-arms', codicon: 'checklist' } },
       {
         id: 'task-card',
@@ -290,7 +386,7 @@ export default {
           name: 'task',
           render: ({ attrs, streaming }) =>
             jsx(TaskCard, {
-              ctx,
+              read,
               id: text(attrs && attrs.id).slice(0, 64),
               source: text(attrs && attrs.source).slice(0, 64),
               streaming: !!streaming

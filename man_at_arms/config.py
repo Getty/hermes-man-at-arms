@@ -2,15 +2,18 @@
 
 Order: the file named by MAN_AT_ARMS_CONFIG, else `<HERMES_HOME>/man-at-arms.json`, else Hermes' own
 `plugins.entries.man-at-arms.settings` (plugin.yaml `config_schema`), else the defaults. Keys: `sources`
-(list of entries, each with `kind`), `done_limit`. No sources: the default entries `karr` and `kanban`
+(list of entries, each with `kind`), `done_limit`, `poll_seconds`, `tabs` and `default_tab` (tabs.py). No sources: the default entries `karr` and `kanban`
 (karr is dropped silently when no karr refs are found; kanban when there is no kanban.db).
 """
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any
+
+from . import tabs
 
 PLUGIN_ID = "man-at-arms"
 DEFAULT_SOURCES: list[dict[str, Any]] = [
@@ -18,6 +21,9 @@ DEFAULT_SOURCES: list[dict[str, Any]] = [
     {"kind": "kanban", "optional": True},
 ]
 DEFAULT_DONE_LIMIT = 12
+DEFAULT_POLL_SECONDS = 60
+MIN_POLL_SECONDS = 15
+MAX_POLL_SECONDS = 86400  # a browser timer overflows after about 24 days and then fires at once
 
 
 def hermes_home() -> Path:
@@ -40,8 +46,17 @@ def _from_hermes() -> dict[str, Any]:
         return {}
 
 
+def _poll_seconds(value: Any, errors: list[str]) -> int:
+    if value is None:
+        return DEFAULT_POLL_SECONDS
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or (isinstance(value, float) and not math.isfinite(value)):
+        errors.append(f"`poll_seconds` must be a number: {value!r}")
+        return DEFAULT_POLL_SECONDS
+    return int(min(max(value, MIN_POLL_SECONDS), MAX_POLL_SECONDS))
+
+
 def load() -> tuple[dict[str, Any], str | None]:
-    """(config with `sources` and `done_limit`, error text of a broken config file or None)."""
+    """(config with every key filled in, error text of what is wrong in it or None)."""
     explicit = os.environ.get("MAN_AT_ARMS_CONFIG")
     file = Path(explicit) if explicit else hermes_home() / "man-at-arms.json"
     raw: dict[str, Any] = {}
@@ -73,4 +88,17 @@ def load() -> tuple[dict[str, Any], str | None]:
         done_limit = int(raw.get("done_limit", DEFAULT_DONE_LIMIT))
     except (TypeError, ValueError):
         done_limit = DEFAULT_DONE_LIMIT
-    return {"sources": sources, "done_limit": done_limit}, error
+    errors = [error] if error else []
+    poll_seconds = _poll_seconds(raw.get("poll_seconds"), errors)
+    tab_list = tabs.parse(raw.get("tabs"), errors)
+    default = raw.get("default_tab")
+    if default == "":  # what the Desktop settings form saves for a string left empty
+        default = None
+    if default is not None and not isinstance(default, str):
+        errors.append(f"`default_tab` must be a tab name: {default!r}")
+        default = None
+    default_tab = next(iter(tabs.resolve(default, tab_list, "`default_tab`", errors)), None)
+    tabs.check_sources(sources, tab_list, errors)
+    cfg = {"sources": sources, "done_limit": done_limit, "poll_seconds": poll_seconds, "tabs": tab_list,
+           "default_tab": default_tab}
+    return cfg, "; ".join(dict.fromkeys(errors)) or None

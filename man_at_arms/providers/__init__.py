@@ -1,7 +1,8 @@
 """Board providers: one class per kind of source, found by the `kind` of a source's config entry.
 
 A provider has `kind` and `read(entry, ctx) -> list[Result]`: one Result per board the entry stands for
-(a karr entry with several hubs gives one per hub). A Result's `cards` are model cards. A provider that
+(a karr entry with several hubs gives one per hub). A Result's `cards` are model cards; its `entry` is the
+sub-entry the board came from (a hub), which the assembly reads for `tab` (tabs are never the provider's job). A provider that
 cannot read raises; the assembly reports that as the entry's `error` and the other sources still answer.
 Further kinds are added with `register(cls)` (a later config key `providers: [module, ...]` can import
 such a module; not built yet).
@@ -19,6 +20,7 @@ class Result:
     cards: list[dict[str, Any]]
     error: str | None = None  # partial failure: the cards are still shown
     path: str | None = None
+    entry: dict[str, Any] | None = None
 
 
 @dataclass

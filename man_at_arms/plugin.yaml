@@ -14,3 +14,16 @@ config_schema:
     type: integer
     label: "Done cards shown per source"
     default: 12
+  poll_seconds:
+    type: integer
+    label: "Seconds between reads of an open page"
+    description: "At least 15."
+    default: 60
+  tabs:
+    type: list
+    label: "Tabs"
+    description: "List of tabs, each {name, color, tags, title}. color: a short name (accent, red, ...), a --ui- variable, #hex, rgb() or hsl(). tags/title: cards with that tag or title part are in the tab too. A source (or karr hub) names its tabs with `tab`. Empty: no tab bar."
+    default: []
+  default_tab:
+    type: string
+    label: "Tab for cards without a tab"

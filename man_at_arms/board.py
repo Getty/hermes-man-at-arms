@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any
 
-from . import config, model
+from . import config, model, tabs
 from .providers import REGISTRY, Context, Result
 from .providers import jsonfile, kanban, karr  # noqa: F401  (register the built-in kinds)
 
@@ -37,14 +37,19 @@ def collect(ctx: Context | None = None) -> dict[str, Any]:
     cfg, config_error = config.load()
     with ThreadPoolExecutor(max_workers=4) as pool:
         groups = list(pool.map(lambda e: _run(e, ctx), cfg["sources"]))
+    tab_list = cfg["tabs"]
     sources: list[dict[str, Any]] = []
     cards: list[dict[str, Any]] = []
     if config_error:
         sources.append({"name": "config", "kind": "config", "ok": False, "error": config_error,
                         "counts": {}, "total": 0})
-    for res in (r for group in groups for r in group):
+    for entry, res in ((e, r) for e, group in zip(cfg["sources"], groups) for r in group):
         failed = not res.cards and res.error is not None
         shown, counts = _trim(res.cards, cfg["done_limit"])
+        if tab_list:  # copies: a provider may hand out the same card objects again (cache)
+            value = (res.entry or {}).get("tab")
+            source_tabs = tabs.resolve(entry.get("tab") if value is None else value, tab_list, "tab", [])
+            shown = [{**c, "tabs": tabs.of_card(c, source_tabs, tab_list, cfg["default_tab"])} for c in shown]
         cards += shown
         src = {"name": res.name, "kind": res.kind, "ok": not failed, "error": res.error, "counts": counts,
                "total": len(res.cards)}
@@ -56,4 +61,5 @@ def collect(ctx: Context | None = None) -> dict[str, Any]:
     cards.sort(key=lambda c: model.PRIORITY_RANK.get(c["priority"].lower(), 4))
     extra = sorted({c["column"] for c in cards} - set(model.COLUMNS))
     return {"generatedAt": model.iso(datetime.now(timezone.utc)), "columns": model.COLUMNS + extra,
-            "sources": sources, "cards": cards}
+            "sources": sources, "cards": cards, "pollSeconds": cfg["poll_seconds"],
+            "tabs": [{"name": t["name"], "color": t["color"]} for t in tab_list]}
