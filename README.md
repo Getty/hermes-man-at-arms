@@ -1,82 +1,158 @@
 # hermes-man-at-arms
 
-A Hermes Agent plugin: a **man-at-arms** page in Hermes Desktop. It shows cards as columns (backlog,
-todo, in-progress, review, done) and who works on each one (assignee / claim). Read only.
+A plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) that puts all your task boards on
+one page in Hermes Desktop and the Webapp. You see the cards as columns from backlog to done, and who works
+on what. The page only reads: it never changes a board.
 
-Where the cards come from is configurable. Each source is a **provider**:
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="assets/board-light.png">
+  <img src="assets/board-dark.png" alt="The man-at-arms page: a row of tabs, and below it the cards of several boards in the columns backlog, todo, in-progress, review and done">
+</picture>
 
-| kind | reads | default |
-|---|---|---|
-| `karr` | the boards of git checkouts, straight from `refs/karr/tasks/*` (no karr program, no sync) | on, when karr refs exist |
-| `kanban` | Hermes' own `kanban.db` (opened read-only) | on, when the file exists |
-| `jsonfile` | cards from a JSON file | off |
+**Contents:** [Requirements](#requirements) · [Install](#install) · [First steps](#first-steps) ·
+[Tabs](#tabs) · [Sources](#sources) · [What the page shows](#what-the-page-shows) ·
+[A card in the chat](#a-card-in-the-chat) · [Status](#status) · [Development](#development)
 
-More kinds (issues of GitHub or Forgejo, ...) are new modules in `man_at_arms/providers/`.
+## Requirements
+
+- **Hermes Agent 1.0.7 or later.** The plugin needs no further Python packages.
+- **git** on the `PATH` of the machine Hermes runs on, for karr boards only. The karr program is not needed.
 
 ## Install
 
-    hermes plugins install <git url of the repo>#man_at_arms   # once the repo has a remote
-    # or, from a clone: link the folder man_at_arms/ into <HERMES_HOME>/plugins/man-at-arms
+1. Install the plugin. It lives in a subfolder of this repository, so the command names it:
 
-Enable it in `config.yaml` (`plugins.enabled: ["man-at-arms"]`) and switch the page on in Settings -> Plugins.
-Hermes Desktop copies the plugin's `desktop/` half to `desktop-plugins/` itself; this was not exercised on a
-real Desktop yet, nor on Windows.
+   ```
+   hermes plugins install Getty/hermes-man-at-arms/man_at_arms
+   ```
 
-## Configuration
+   Hermes warns of a custom (unreviewed) source, because the plugin is not in its catalog.
 
-Without any config the page reads the karr board of the folder Hermes runs in (plus the folders listed in
-the environment variable `MAN_AT_ARMS_SCAN`, separated by the platform's path separator: `:` on Linux, `;` on Windows) and Hermes' kanban.
+2. Answer `y` to `Enable 'man-at-arms' now? [y/N]`. Hermes then offers to edit the settings; `n` keeps the
+   defaults. To enable it later: `hermes plugins enable man-at-arms`.
 
-A config lives in the first of: the file named by `MAN_AT_ARMS_CONFIG`; `<HERMES_HOME>/man-at-arms.json`;
-`plugins.entries.man-at-arms.settings` in Hermes' `config.yaml`.
+3. Restart Hermes if it is running.
+
+4. In Hermes Desktop or the Webapp, open **Capabilities → Plugins** and switch **man-at-arms** on. This is
+   needed once, also when you enabled the plugin in step 2: the page has its own opt-in.
+
+The sidebar now has the entry **man-at-arms**.
+
+## First steps
+
+Open the page. Without any configuration it shows what it finds of these two:
+
+- **Hermes' own kanban**, the board that is active in Hermes.
+- **The [karr](https://metacpan.org/dist/App-karr) board of the folder Hermes runs in**, if that is a git
+  checkout with karr cards. Under Hermes Desktop this folder is your default project directory or, if none is
+  set, usually your home directory.
+
+What is not there is left out without a message, so the page may be empty at first. To choose the boards
+yourself, create `man-at-arms.json` in your Hermes home (`~/.hermes`, on Windows `%LOCALAPPDATA%\hermes`):
 
 ```json
 {
-  "done_limit": 12,
-  "poll_seconds": 120,
-  "default_tab": "Other",
-  "tabs": [
-    { "name": "Hermes", "color": "accent", "tags": ["hermes"], "title": ["hermes"] },
-    { "name": "Homelab", "color": "#7a5" },
-    { "name": "Other" }
-  ],
   "sources": [
-    { "kind": "karr", "tab": "Homelab", "hubs": [ { "name": "ops", "path": "/srv/ops", "tab": ["Hermes", "Homelab"] },
-                                { "path": "C:\\dev\\other", "optional": true } ],
-                       "scan": ["/home/me/dev"] },
-    { "kind": "kanban", "name": "hermes", "tab": "Hermes" },
-    { "kind": "jsonfile", "name": "extra", "path": "/home/me/cards.json" }
+    { "kind": "karr", "scan": ["/home/me/dev"] },
+    { "kind": "kanban", "optional": true }
   ]
 }
 ```
 
-`optional: true`: a source that is absent is left out silently; otherwise it shows as an error on the page and
-the other sources still answer. `scan` includes the git checkouts below a folder that carry karr refs.
-`done_limit`: how many done cards each source sends (newest first). `poll_seconds`: how often an open page reads
-again (default 60, at least 15). Only an open page polls, and not while its window is hidden. A `::task` card in
-a chat message reads once when it is shown, also with the page closed (cards shown together share the read).
+This shows the karr boards of all git checkouts directly below `/home/me/dev`, and Hermes' kanban;
+`optional` keeps the page quiet if you have no kanban yet. The page picks up the change at its next read, or
+at once with **Refresh**.
 
-### Tabs
+## Tabs
 
-With `tabs` the page has a tab bar: `All` with every card, then the tabs in this order, each with its number of
-cards. The source buttons filter within the chosen tab, and the tab is remembered. Without `tabs` there is no bar.
+Tabs group the cards of many boards by what they are about:
 
-- A card is in the tabs its source names with `tab` (a name or a list), in every kind of source. A karr hub may
-  name its own `tab`, which replaces the entry's; checkouts found by `scan` get the entry's.
-- A card is also in every tab whose rule matches: `tags` (a whole tag) or `title` (a part of the title), upper and
-  lower case alike.
-- A card with no tab is only under `All`, and in `default_tab` when that names a configured tab.
-- `color` is one of `accent`, `red`, `orange`, `yellow`, `green`, `cyan`, `blue`, `purple`, `warm`, `gray` (the
-  theme's colours), a theme variable `--ui-...`, or `#hex`, `rgb()`, `hsl()`.
-- A mistake (an unknown tab name, a name twice, a tab called `All`, a wrong type or colour) is shown on the page;
-  the cards stay.
+```json
+{
+  "tabs": [
+    { "name": "Shop", "color": "blue" },
+    { "name": "Homelab", "color": "green" },
+    { "name": "Writing", "color": "purple", "tags": ["blog"], "title": ["draft"] }
+  ],
+  "sources": [
+    { "kind": "karr", "hubs": [
+      { "name": "webshop", "path": "/home/me/dev/webshop", "tab": "Shop" },
+      { "name": "ops", "path": "/srv/ops", "tab": "Homelab" }
+    ] },
+    { "kind": "kanban", "tab": ["Homelab", "Writing"] }
+  ]
+}
+```
 
-Counts and tabs cover the cards the sources send: done cards beyond `done_limit` are in none of them.
+- The page shows `All` with every card first, then your tabs in this order, each with its number of cards.
+- A board goes into the tabs its `tab` names, one or several.
+- A card from any board also goes into a tab when it has one of the tab's `tags`, or one of its `title` texts
+  in the title. Here a card tagged `blog` is under Writing, whichever board it comes from.
+- The page remembers the tab you chose. Without `tabs` there is no tab bar.
 
-## Develop
+Colours, a tab for the remaining cards and the exact rules: [Tabs](docs/configuration.md#tabs).
 
-    make test                # pytest (needs pytest and PyYAML or ruamel.yaml); Desktop tests need node >= 24 and a Hermes checkout
-    python3 man_at_arms/dashboard/plugin_api.py    # prints the sources and counts
+## Sources
 
-The backend is `GET /api/plugins/man-at-arms/boards`; the page also draws a card in a chat message from
-the directive `::task{id="k14" source="ops"}`. Layout and rules for agents: `.claude/skills/mara-core`.
+| kind | Reads | Without configuration |
+|---|---|---|
+| `karr` | karr boards, straight from the git checkouts they live in | on, for the folder Hermes runs in |
+| `kanban` | Hermes' own kanban | on |
+| `jsonfile` | cards from a JSON file you or a script write | off |
+
+List as many as you like, also several of one kind. Nothing is fetched or synced: a karr card changed on
+another machine shows up after the next `karr sync` in the checkout here.
+
+All keys, with a full example: [docs/configuration.md](docs/configuration.md).
+
+## What the page shows
+
+- Cards that are **blocked**, **urgent** or **waiting for review** stand out and come first in their column.
+- Backlog and Done start short; **Show more** brings the next cards. Of the done cards, each board sends only the
+  newest 12 ([`done_limit`](docs/configuration.md#top-level-keys)).
+- With several sources, a filter narrows the page to one of them, within the chosen tab.
+- A source that cannot be read shows its error; the others are not affected.
+- An open page reads again every 60 seconds ([`poll_seconds`](docs/configuration.md#top-level-keys)), but not
+  while its window is hidden.
+
+## A card in the chat
+
+A chat message with this directive shows the card in its place:
+
+```
+::task{id="k14" source="ops"}
+```
+
+`source` is the name of the board; without it, the first card with that id is taken. Hermes does not know the
+directive by itself, so tell it when you want cards in its answers.
+
+## Status
+
+Early: version 0.1.0, no release yet; the install command takes the current `main`.
+
+- **Linux:** developed and tested here, against Hermes v1.0.7.
+- **Windows:** not exercised with this layout.
+
+## Development
+
+```
+make dev-env   # clones the pinned Hermes into .dev/, for the page's tests
+make test      # tests of the Python part and of the page
+```
+
+`make test` needs pytest and PyYAML or ruamel.yaml (`make test PYTHON=...` picks the interpreter). The page's
+tests also need Node 24 or later and the Hermes checkout; without them they are skipped, with a message.
+
+To run your clone in Hermes, link its folder `man_at_arms/` to `plugins/man-at-arms` in the Hermes home and
+enable it as above. The sources and their card counts, without Hermes:
+
+```
+python3 man_at_arms/dashboard/plugin_api.py
+```
+
+New kinds of sources are modules in `man_at_arms/providers/`; `jsonfile.py` is the simplest one to start from.
+[Changes](Changes) holds the revision history.
+
+## License
+
+[Artistic License 2.0](LICENSE)
