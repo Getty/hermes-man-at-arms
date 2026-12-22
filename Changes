@@ -7,7 +7,14 @@ Revision history for hermes-man-at-arms
     kanban (read only), jsonfile. Sources come from the config.
   - Tabs: sources, karr hubs and tag or title rules put cards into configured
     tabs, each with its own colour; the chosen tab is remembered.
-  - Colour on column heads, priority, claim and blocked cards, from the theme.
+  - Page: tabs first, then flat tiles, in theme colours; stacked columns on
+    narrow pages; keyboard operation; the ::task card has the same look.
+  - Blocked, urgent and waiting for review cards come first in their column,
+    marked by a dot and a word.
+  - Backlog and Done start with 8 cards and Show more; the source filter is a
+    menu.
+  - Errors are plain sentences, with the technical text behind Details.
+  - Two cards with the same source name and id no longer get mixed up.
   - The read interval is configurable (poll_seconds, default 60, at least 15);
     the cards a chat message shows share one read.
   - Far fewer git processes: an unchanged checkout starts none, a changed one

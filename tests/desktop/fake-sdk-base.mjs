@@ -4,8 +4,17 @@
 import { jsx } from './fake-react.mjs'
 
 /** A UI-kit component: renders as a host node whose type is the component's name, props kept. */
+// Components that show text given as props: what they render, in order (apps/desktop/src/components/ui at
+// the pin). Without this the tests would not see that text.
+const SLOTS = {
+  EmptyState: ['title', 'description', 'action'],
+  ErrorState: ['icon', 'title', 'description', 'children']
+}
+
 export function component(name) {
-  const fn = props => jsx(name, props)
+  const fn = SLOTS[name]
+    ? props => jsx(name, { className: props.className, children: SLOTS[name].map(slot => props[slot]) })
+    : props => jsx(name, props)
   Object.defineProperty(fn, 'name', { value: name })
   return fn
 }

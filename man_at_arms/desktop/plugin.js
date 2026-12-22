@@ -2,11 +2,13 @@
 // (providers: karr, Hermes' own kanban, JSON files, ...), in the columns backlog / todo / in-progress / review / done. Read only.
 //
 // Loaded uncompiled by Desktop's plugin loader: imports only '@hermes/plugin-sdk', 'react' and
-// 'react/jsx-runtime', no JSX syntax. Colours are the app's theme variables, set as inline styles: the app's
-// Tailwind build does not see this file, so a class only it uses would have no rule. The one exception is a
-// tab's colour from the config (checked by the backend). A colour never says anything the text does not.
+// 'react/jsx-runtime', no JSX syntax. The app's Tailwind build does not see this file, so a utility class only
+// it uses would have no rule: the page brings one small stylesheet (`CSS`, every class starts with `maa-`) with
+// the app's theme variables and no colour of its own. A `--portal-` variable exists only in Hermes' redesign, so
+// each has a fallback for the classic look. The one foreign colour is a tab's, from the config (checked by the
+// backend), shown as a dot. A colour never says anything the text does not.
 // The backend is `dashboard/plugin_api.py` (`GET /boards`), reached with `ctx.rest`; it needs the plugin
-// in `plugins.enabled`, the page needs the toggle in Settings -> Plugins.
+// in `plugins.enabled`, the page needs the toggle in Capabilities -> Plugins.
 //
 // `register` reads nothing: it only adds the page, its sidebar entry and the transcript directive, and a
 // `::task` card shown in a chat reads once, page open or not. Nothing polls but the open page, and not while
@@ -14,13 +16,35 @@
 // backend's `pollSeconds` (60 s), counted from the last answer. With tabs configured there is a tab bar;
 // the chosen tab is kept in `ctx.storage`.
 //
+// What needs a person (blocked, urgent, waiting for review) comes first in its column and is raised. A source or
+// configuration error is a sentence with the raw text behind `Details`; after a failed read the last state stays.
+//
 // The directive `::task{id="k14" source="ops"}` (source optional) draws one card inline in a
 // chat message; the model has to be told that it exists, it will not find the name by itself.
 //
 // Everything a card carries (title, tags, assignee, body, errors) is content, not markup: it is rendered as
 // React text children or plain string props only, never as HTML, Markdown, a link or an image.
-import { Badge, Button, ROUTES_AREA, SIDEBAR_NAV_AREA, StatusDot, TRANSCRIPT_DIRECTIVE_AREA } from '@hermes/plugin-sdk'
-import { useEffect, useState } from 'react'
+import {
+  Badge,
+  Button,
+  DisclosureCaret,
+  EmptyState,
+  ErrorState,
+  GlyphSpinner,
+  Loader,
+  LogView,
+  ROUTES_AREA,
+  RowButton,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  SIDEBAR_NAV_AREA,
+  StatusDot,
+  TRANSCRIPT_DIRECTIVE_AREA
+} from '@hermes/plugin-sdk'
+import { useEffect, useId, useRef, useState } from 'react'
 import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'man-at-arms'
@@ -30,19 +54,115 @@ const MIN_POLL_SECONDS = 15
 const AGE_TICK_MS = 30000
 const DIRECTIVE_MAX_AGE_MS = 15000
 const ALL = 'All' // no configured tab may have this name
+const ALL_SOURCES = 'All sources' // also the Select value: Radix refuses an empty one
+const FIRST_TILES = 8 // in the columns that grow without end
+const MORE_TILES = 20
+const LONG_COLUMNS = ['backlog', 'done']
 
+const COLUMN_NAMES = { backlog: 'Backlog', todo: 'Todo', 'in-progress': 'In progress', review: 'Review', done: 'Done' }
 const COLUMN_COLORS = {
   backlog: '--ui-text-quaternary',
-  todo: '--ui-blue',
+  todo: '--ui-cyan', // blue is the app's colour for actions and selection
   'in-progress': '--ui-yellow',
   review: '--ui-purple',
   done: '--ui-green'
 }
-const PRIORITY_COLORS = { critical: '--ui-red', urgent: '--ui-red', high: '--ui-orange', medium: '--ui-blue', normal: '--ui-blue' }
 
-function tint(variable, percent) {
-  return `color-mix(in srgb, var(${variable}) ${percent}%, transparent)`
+// The page's own width decides, not the window's: columns side by side once each is readable, else sections.
+const COLUMN_REM = 12
+const sideBySide = [5, 6, 7, 8]
+  .map(
+    n => `@container maa (min-width: ${n * COLUMN_REM + n - 1 + 3}rem) {
+  .maa-board[data-columns="${n}"] { grid-template-columns: repeat(${n}, minmax(0, 1fr)); gap: 1rem; align-items: start; }
+  .maa-board[data-columns="${n}"] .maa-list { grid-template-columns: minmax(0, 1fr); gap: 0.5rem; }
+  .maa-board[data-columns="${n}"] .maa-column[data-empty] { display: grid; }
+}`
+  )
+  .join('\n')
+
+const CSS = `
+.maa-page, .maa-inline {
+  --maa-card: var(--ui-bg-card);
+  --maa-raised: var(--ui-bg-secondary);
+  --maa-selected: var(--ui-bg-primary);
+  --maa-edge: transparent;
+  --maa-bad: var(--portal-text-danger, var(--dt-destructive));
+  --maa-warn: var(--portal-status-attention, var(--ui-status-warning));
+  --maa-ring: var(--portal-focus-ring-color, var(--ui-accent));
+  color: var(--ui-text-primary);
+  font-size: var(--portal-type-body-size, 0.875rem);
+  line-height: 1.45;
 }
+:root:not(.dark) :is(.maa-page, .maa-inline) {
+  --maa-raised: var(--portal-surface-elevated, var(--ui-bg-elevated));
+  --maa-selected: var(--portal-surface-elevated, var(--ui-bg-elevated));
+  --maa-edge: var(--ui-stroke-secondary);
+}
+.maa-page { height: 100%; overflow-x: hidden; overflow-y: auto; container: maa / inline-size; }
+.maa-body { display: flex; flex-direction: column; gap: 1.5rem; box-sizing: border-box; min-height: 100%; padding: var(--portal-page-top, 2.5rem) 1.5rem 2rem; }
+.maa-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem 1rem; }
+.maa-head h1 { margin: 0; }
+:root:not([data-shell="portal"]) .maa-head h1 { font-size: 1.5rem; font-weight: 600; line-height: 1.2; letter-spacing: -0.02em; }
+.maa-quiet { color: var(--ui-text-tertiary); font-size: var(--portal-type-compact-size, 0.8125rem); }
+.maa-busy { display: inline-flex; justify-content: center; width: 1rem; color: var(--ui-text-tertiary); }
+.maa-actions, .maa-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; min-width: 0; }
+.maa-bar { justify-content: space-between; }
+.maa-bar > :last-child:not(:first-child) { margin-left: auto; }
+.maa-tabs { display: flex; flex-wrap: wrap; align-self: flex-start; gap: 0.25rem; padding: 0.25rem; border-radius: var(--portal-radius-surface, 6px); background: var(--ui-bg-tertiary); }
+.maa-tab { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.25rem; padding: 0 0.875rem; border-radius: var(--portal-radius-control, 4px); color: var(--ui-text-secondary); font-size: 0.9375rem; font-weight: 600; cursor: pointer; }
+.maa-tab:hover { background: var(--ui-bg-tertiary); color: var(--ui-text-primary); }
+.maa-tab[aria-selected="true"] { background: var(--maa-selected); box-shadow: inset 0 0 0 1px var(--maa-edge); color: var(--ui-text-primary); }
+.maa-count { color: var(--ui-text-tertiary); font-weight: 500; }
+.maa-panel { display: flex; flex-direction: column; gap: 1.5rem; min-width: 0; }
+.maa-board { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+.maa-column { display: grid; align-content: start; gap: 0.75rem; min-width: 0; }
+.maa-column[data-empty] { display: flex; align-items: baseline; }
+.maa-column h2 { display: flex; align-items: center; gap: 0.5rem; margin: 0; font-size: 1rem; font-weight: 600; line-height: 1.5; }
+.maa-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); gap: 0.75rem; margin: 0; padding: 0; list-style: none; }
+.maa-list:has([aria-expanded="true"]) { align-items: start; }
+.maa-list > li { display: grid; min-width: 0; }
+.maa-tile { display: flex; flex-direction: column; min-width: 0; --maa-lift: transparent; --maa-over: transparent; border-radius: var(--portal-radius-card, 4px); background: linear-gradient(var(--maa-over), var(--maa-over)), linear-gradient(var(--maa-lift), var(--maa-lift)), var(--maa-card); overflow-wrap: anywhere; }
+.maa-tile[data-raised] { --maa-lift: var(--maa-raised); box-shadow: inset 0 0 0 1px var(--maa-edge); }
+.maa-tile:has(> .maa-face:hover) { --maa-over: var(--ui-bg-tertiary); }
+.maa-face { display: flex; flex: 1; flex-direction: column; gap: 0.5rem; width: 100%; padding: 0.875rem 1rem; text-align: left; cursor: pointer; }
+.maa-title { font-size: 0.9375rem; font-weight: 600; line-height: 1.35; }
+.maa-tile[data-done] .maa-title { color: var(--ui-text-secondary); font-weight: 500; }
+.maa-line { display: flex; flex-wrap: wrap; gap: 0.125rem 0.75rem; color: var(--ui-text-tertiary); font-size: var(--portal-type-compact-size, 0.8125rem); }
+.maa-id { font-family: var(--portal-font-mono, var(--dt-font-mono)); font-size: var(--portal-type-meta-size, 0.75rem); line-height: 1.6; }
+.maa-who { color: var(--ui-text-secondary); }
+.maa-foot { margin-top: auto; }
+.maa-states { display: flex; flex-wrap: wrap; gap: 0.25rem 0.875rem; font-size: var(--portal-type-compact-size, 0.8125rem); }
+.maa-state { display: flex; align-items: baseline; gap: 0.5rem; min-width: 0; }
+.maa-tab > [aria-hidden], .maa-column h2 > :first-child { flex: none; }
+.maa-state > :first-child { flex: none; transform: translateY(-1px); }
+.maa-word { font-weight: 600; }
+.maa-why { color: var(--ui-text-secondary); }
+.maa-tile .maa-why { display: block; }
+.maa-more { display: grid; gap: 0.625rem; padding: 0 1rem 0.875rem; }
+.maa-text { white-space: pre-wrap; color: var(--ui-text-secondary); font-size: var(--portal-type-compact-size, 0.8125rem); line-height: 1.55; }
+.maa-tags { display: flex; flex-wrap: wrap; gap: 0.25rem; }
+.maa-notices { display: grid; gap: 0.5rem; }
+.maa-notice { display: grid; gap: 0.625rem; padding: 0.75rem 1rem; border-radius: var(--portal-radius-card, 4px); background: var(--maa-card); overflow-wrap: anywhere; }
+.maa-notice-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.25rem 1rem; }
+.maa-center { display: grid; flex: 1; place-items: center; min-height: 14rem; }
+.maa-fail { display: grid; gap: 1rem; justify-items: center; max-width: 36rem; }
+.maa-fail .maa-notice-line { justify-content: center; }
+.maa-inline { max-width: 28rem; margin: 0.5rem 0; }
+.maa-tab:focus-visible, .maa-tile:has(> .maa-face:focus-visible) { outline: var(--portal-focus-ring-width, 2px) solid var(--maa-ring); outline-offset: var(--portal-focus-ring-outset, 1px); }
+.maa-face:focus-visible { outline: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .maa-tab { transition: background-color 120ms, color 120ms; }
+  .maa-tab:hover { transition: none; }
+}
+@media (hover: none), (pointer: coarse) {
+  .maa-tab { min-height: 2.75rem; }
+}
+@container maa (max-width: 40rem) {
+  .maa-body { padding: 1.5rem 1rem 2rem; }
+  .maa-bar > :last-child:not(:first-child) { margin-left: 0; }
+}
+${sideBySide}
+`
 
 function text(value) {
   return value === null || value === undefined ? '' : String(value)
@@ -99,133 +219,287 @@ function ago(iso) {
   return Number.isNaN(t) ? '' : `${age((Date.now() - t) / 1000)} ago`
 }
 
-function Card({ card, open, onToggle }) {
-  const tags = Array.isArray(card.tags) ? card.tags : []
-  const claim = card.assignee
-    ? `${text(card.assignee)}${card.claimedAt ? ` · ${ago(card.claimedAt)}` : ''}`
-    : null
-  const raw = text(card.status) && text(card.status) !== text(card.column) ? text(card.status) : ''
-  const priorityColor = PRIORITY_COLORS[text(card.priority).toLowerCase()]
-  return jsxs('li', {
-    className: 'flex min-w-0 cursor-pointer flex-col gap-1 rounded-md border border-border/60 p-2',
-    style: card.blocked ? { borderColor: tint('--ui-red', 60), boxShadow: 'inset 3px 0 0 var(--ui-red)' } : undefined,
-    role: 'button',
-    tabIndex: 0,
-    title: 'Show or hide the description',
-    onClick: onToggle,
-    onKeyDown: event => {
-      if (event.key === 'Enter' || event.key === ' ') {
-        event.preventDefault()
-        onToggle()
-      }
-    },
+// names the stylesheet by its content: an updated plugin in a running app brings its own
+const CSS_NAME = `${ID}-${[...CSS].reduce((hash, c) => (hash * 31 + c.charCodeAt(0)) >>> 0, 0).toString(36)}`
+
+/** The stylesheet; React puts one copy in the document head however many cards ask for it. */
+function Styles() {
+  return jsx('style', { href: CSS_NAME, precedence: 'default', children: CSS })
+}
+
+function Dot({ color }) {
+  return jsx(StatusDot, { tone: 'muted', style: { background: color } })
+}
+
+const isDone = card => text(card.column) === 'done'
+const isBlocked = card => !!card.blocked && !isDone(card)
+const isUrgent = card => ['critical', 'urgent'].includes(text(card.priority).toLowerCase()) && !isDone(card)
+const isWaiting = card => text(card.column) === 'review'
+const isRaised = card => isBlocked(card) || isUrgent(card) || isWaiting(card)
+
+/** A key per card object. Two boards can share a source name and an id (checkouts in folders of the same name), so
+ *  repeats are numbered, in the backend's order over all cards: a key does not depend on the tab or the source. */
+function cardKeys(cards) {
+  const seen = new Map()
+  return new Map(
+    cards.map(card => {
+      const name = JSON.stringify([text(card.source), text(card.id)])
+      const nth = (seen.get(name) || 0) + 1
+      seen.set(name, nth)
+      return [card, nth > 1 ? `${name}#${nth}` : name]
+    })
+  )
+}
+
+/** Blocked, urgent, waiting for review, the rest; the backend's order stays within each. */
+function inOrder(cards) {
+  const rank = card => (isBlocked(card) ? 0 : isUrgent(card) ? 1 : isWaiting(card) ? 2 : 3)
+  return [...cards].sort((a, b) => rank(a) - rank(b))
+}
+
+function State({ word, why, ink, dot }) {
+  return jsxs('span', {
+    className: 'maa-state',
     children: [
-      jsxs('div', {
-        className: 'flex min-w-0 flex-wrap items-center gap-1.5',
+      jsx(Dot, { color: dot }),
+      jsxs('span', {
         children: [
-          jsx('span', { className: 'font-mono text-xs font-semibold', children: text(card.id) }),
-          jsx(Badge, { variant: 'outline', children: text(card.source) }),
-          card.priority
-            ? jsx(Badge, {
-                variant: 'outline',
-                style: priorityColor ? { borderColor: tint(priorityColor, 70), background: tint(priorityColor, 18) } : undefined,
-                children: text(card.priority)
+          jsx('span', { className: 'maa-word', style: { color: ink }, children: word }),
+          why ? ' ' : null,
+          why ? jsx('span', { className: 'maa-why', children: why }) : null
+        ]
+      })
+    ]
+  })
+}
+
+function Tile({ card, open, onToggle }) {
+  const more = useId()
+  const status = text(card.status)
+  const blocked = isBlocked(card)
+  const why = text(card.blocked)
+  // Hermes' kanban has a status "blocked": the word is already there
+  const raw = status !== text(card.column) && !(blocked && status.toLowerCase() === 'blocked') ? status : ''
+  const claimed = ago(card.claimedAt)
+  const updated = ago(card.updated)
+  const created = ago(card.created)
+  const when = updated ? `updated ${updated}` : created ? `created ${created}` : ''
+  const tags = Array.isArray(card.tags) ? card.tags : []
+  return jsxs('article', {
+    className: 'maa-tile',
+    'data-raised': isRaised(card) ? '' : undefined,
+    'data-done': isDone(card) ? '' : undefined,
+    children: [
+      jsxs(RowButton, {
+        className: 'maa-face',
+        'aria-expanded': open,
+        'aria-controls': open ? more : undefined,
+        onClick: onToggle,
+        children: [
+          jsx('span', { className: 'maa-title', children: text(card.title) }),
+          jsxs('span', {
+            className: 'maa-line',
+            children: [
+              jsx('span', { className: 'maa-id', children: text(card.id) }),
+              jsx('span', { children: text(card.source) }),
+              text(card.priority).toLowerCase() === 'high' ? jsx('span', { children: 'High priority' }) : null,
+              raw ? jsx('span', { children: raw }) : null
+            ]
+          }),
+          isRaised(card)
+            ? jsxs('span', {
+                className: 'maa-states',
+                children: [
+                  blocked
+                    ? jsx(State, { word: 'Blocked', why: why.toLowerCase() === 'blocked' ? '' : why, ink: 'var(--maa-bad)', dot: 'var(--maa-bad)' })
+                    : null,
+                  isUrgent(card) ? jsx(State, { word: 'Urgent', ink: 'var(--maa-warn)', dot: 'var(--maa-warn)' }) : null,
+                  isWaiting(card) ? jsx(State, { word: 'Waiting for review', dot: `var(${COLUMN_COLORS.review})` }) : null
+                ]
               })
             : null,
-          raw ? jsx(Badge, { variant: 'muted', children: raw }) : null
+          card.assignee || when
+            ? jsxs('span', {
+                className: 'maa-line maa-foot',
+                children: [
+                  card.assignee
+                    ? jsx('span', { className: 'maa-who', children: `${text(card.assignee)}${claimed ? `, claimed ${claimed}` : ''}` })
+                    : null,
+                  when ? jsx('span', { children: when }) : null
+                ]
+              })
+            : null
         ]
       }),
-      jsx('div', { className: 'min-w-0 break-words text-sm', children: text(card.title) }),
-      claim
+      open
         ? jsxs('div', {
-            className: 'flex items-center gap-1.5 text-xs text-muted-foreground',
-            style: { background: tint('--ui-cyan', 12), borderRadius: 4, padding: '1px 6px', alignSelf: 'flex-start' },
-            children: [jsx(StatusDot, { tone: card.column === 'in-progress' ? 'good' : 'muted' }), jsx('span', { children: claim })]
-          })
-        : null,
-      card.blocked ? jsx('div', { className: 'break-words text-xs text-destructive', children: `blocked: ${text(card.blocked)}` }) : null,
-      tags.length
-        ? jsx('div', {
-            className: 'flex flex-wrap gap-1',
-            children: tags.map((tag, i) => jsx(Badge, { variant: 'muted', children: text(tag) }, `${text(tag)}:${i}`))
-          })
-        : null,
-      card.updated ? jsx('div', { className: 'text-xs text-muted-foreground', children: `updated ${ago(card.updated)}` }) : null,
-      open && card.body
-        ? jsx('div', {
-            className: 'whitespace-pre-wrap break-words border-t border-border/50 pt-1 text-xs text-muted-foreground',
-            children: text(card.body)
+            className: 'maa-more',
+            id: more,
+            children: [
+              jsx('div', { className: 'maa-text', children: text(card.body) || 'No description.' }),
+              tags.length
+                ? jsx('div', {
+                    className: 'maa-tags',
+                    children: tags.map((tag, i) => jsx(Badge, { variant: 'muted', children: text(tag) }, `${text(tag)}:${i}`))
+                  })
+                : null
+            ]
           })
         : null
     ]
   })
 }
 
-function Column({ name, cards, openKey, setOpenKey }) {
+function Column({ name, cards, keys, openKey, setOpenKey }) {
+  const [extra, setExtra] = useState(0)
+  const list = useRef(null)
+  const focusAt = useRef(null)
+  useEffect(() => {
+    // the button may be gone after its click: the first new card takes the focus
+    if (focusAt.current !== null) list.current?.children?.[focusAt.current]?.querySelector?.('button')?.focus()
+    focusAt.current = null
+  }, [extra])
+
+  const ordered = inOrder(cards)
+  const limit = LONG_COLUMNS.includes(name)
+    ? Math.max(FIRST_TILES, ordered.filter(isRaised).length) + extra
+    : ordered.length
+  const hidden = Math.max(0, ordered.length - limit)
   return jsxs('section', {
-    className: 'flex w-72 min-w-72 shrink-0 flex-col gap-2',
+    className: 'maa-column',
+    'data-empty': ordered.length ? undefined : '',
     children: [
-      jsxs('div', {
-        className: 'flex items-center gap-2',
-        style: { borderBottom: `2px solid ${tint(COLUMN_COLORS[name] || '--ui-text-quaternary', 70)}`, paddingBottom: 4 },
+      jsxs('h2', {
         children: [
-          jsx('h2', { className: 'text-sm font-semibold', children: name }),
-          jsx('span', { className: 'text-xs text-muted-foreground', children: String(cards.length) })
+          jsx(Dot, { color: `var(${COLUMN_COLORS[name] || '--ui-text-quaternary'})` }),
+          jsx('span', { children: COLUMN_NAMES[name] || text(name) }),
+          jsx('span', { className: 'maa-count', children: String(ordered.length) })
         ]
       }),
-      cards.length
+      ordered.length
         ? jsx('ul', {
-            className: 'flex flex-col gap-2',
-            children: cards.map(card => {
-              const key = `${text(card.source)}/${text(card.id)}`
-              return jsx(Card, { card, open: openKey === key, onToggle: () => setOpenKey(openKey === key ? null : key) }, key)
+            className: 'maa-list',
+            ref: list,
+            children: ordered.slice(0, limit).map(card => {
+              const key = keys.get(card)
+              return jsx(
+                'li',
+                { children: jsx(Tile, { card, open: openKey === key, onToggle: () => setOpenKey(openKey === key ? null : key) }) },
+                key
+              )
             })
           })
-        : jsx('div', { className: 'text-xs text-muted-foreground', children: 'No cards.' })
+        : jsx('span', { className: 'maa-quiet', children: 'No cards' }),
+      hidden
+        ? jsx('div', {
+            children: jsx(Button, {
+              size: 'sm',
+              variant: 'ghost',
+              onClick: () => {
+                focusAt.current = limit
+                setExtra(n => n + MORE_TILES)
+              },
+              children: `Show more (${hidden})`
+            })
+          })
+        : null
     ]
   })
 }
 
-function SourceLine({ source }) {
-  const counts = Object.entries(source.counts || {})
-    .map(([column, n]) => `${column} ${n}`)
-    .join(' · ')
-  return jsxs('div', {
-    className: 'flex min-w-0 flex-wrap items-center gap-x-2 text-xs',
-    children: [
-      jsx(StatusDot, { tone: source.ok ? 'good' : 'bad' }),
-      jsx('span', { className: 'font-medium', children: text(source.name) }),
-      source.ok ? jsx('span', { className: 'text-muted-foreground', children: counts || 'no cards' }) : null,
-      source.error ? jsx('span', { className: 'min-w-0 break-words text-destructive', children: text(source.error) }) : null
-    ]
+/** The technical text of an error, whole, behind a button. */
+function Details({ raw, line }) {
+  const [open, setOpen] = useState(false)
+  const id = useId()
+  const button = jsxs(Button, {
+    size: 'sm',
+    variant: 'text',
+    'aria-expanded': open,
+    'aria-controls': open ? id : undefined,
+    onClick: () => setOpen(v => !v),
+    children: ['Details', jsx(DisclosureCaret, { open, instant: true })]
   })
+  return [
+    jsxs('div', { className: 'maa-notice-line', children: [line, button] }, 'line'),
+    open ? jsx(LogView, { id, children: text(raw) }, 'raw') : null
+  ]
 }
 
-function TabBar({ tabs, cards, current, onPick }) {
-  const entries = [{ name: ALL, color: null }, ...tabs]
+/** `sentence` is what happened, `rest` what it means for the page. */
+function Notice({ sentence, rest, raw, partly = false }) {
   return jsx('div', {
-    className: 'flex flex-wrap gap-1.5',
+    className: 'maa-notice',
+    children: jsx(Details, {
+      raw,
+      line: jsxs('span', {
+        className: 'maa-state',
+        children: [
+          jsx(Dot, { color: partly ? 'var(--maa-warn)' : 'var(--maa-bad)' }),
+          jsxs('span', {
+            children: [
+              jsx('span', { children: sentence }),
+              rest ? ' ' : null,
+              rest ? jsx('span', { className: 'maa-why', children: rest }) : null
+            ]
+          })
+        ]
+      })
+    })
+  })
+}
+
+function sourceProblem(source, sources) {
+  if (source.kind === 'config') {
+    return { partly: true, sentence: 'The configuration has a problem.', rest: 'What could be read from it is used.' }
+  }
+  const name = `"${text(source.name)}"`
+  if (source.ok) {
+    return { partly: true, sentence: `${name} could only be read in part.`, rest: 'Some of its cards may be missing.' }
+  }
+  const others = sources.some(s => s !== source && s.kind !== 'config' && s.ok)
+  return { sentence: `${name} could not be read.`, rest: others ? 'The other sources are shown.' : '' }
+}
+
+const TAB_STEP = {
+  ArrowRight: (i, n) => (i + 1) % n,
+  ArrowLeft: (i, n) => (i - 1 + n) % n,
+  Home: () => 0,
+  End: (_i, n) => n - 1
+}
+
+function TabBar({ tabs, cards, current, onPick, id }) {
+  const entries = [{ name: ALL, color: null }, ...tabs]
+  const onKeyDown = event => {
+    const step = TAB_STEP[event.key]
+    if (!step || event.ctrlKey || event.metaKey || event.altKey) return
+    event.preventDefault()
+    const next = step(entries.findIndex(tab => tab.name === current), entries.length)
+    onPick(text(entries[next].name))
+    event.currentTarget?.querySelectorAll?.('[role="tab"]')?.[next]?.focus()
+  }
+  return jsx('div', {
+    className: 'maa-tabs',
     role: 'tablist',
-    children: entries.map(tab => {
+    'aria-label': 'Tabs',
+    onKeyDown,
+    children: entries.map((tab, i) => {
       const name = text(tab.name)
       const count = name === ALL ? cards.length : cards.filter(card => inTab(card, name)).length
       return jsxs(
-        Button,
+        'button',
         {
-          size: 'sm',
-          variant: current === name ? 'default' : 'outline',
+          type: 'button',
+          className: 'maa-tab',
           role: 'tab',
+          id: `${id}-tab-${i}`,
           'aria-selected': current === name,
+          'aria-controls': `${id}-panel`,
+          tabIndex: current === name ? 0 : -1,
           onClick: () => onPick(name),
           children: [
-            tab.color
-              ? jsx('span', {
-                  'aria-hidden': true,
-                  style: { display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: text(tab.color) }
-                })
-              : null,
+            tab.color ? jsx(Dot, { color: text(tab.color) }) : null,
             jsx('span', { children: name }),
-            jsx('span', { className: 'text-xs', style: { opacity: 0.7 }, children: String(count) })
+            jsx('span', { className: 'maa-count', children: String(count) })
           ]
         },
         name
@@ -238,8 +512,56 @@ function inTab(card, name) {
   return Array.isArray(card.tabs) && card.tabs.includes(name)
 }
 
+function SourceFilter({ names, cards, pick, onPick }) {
+  const item = (value, count) =>
+    jsxs(
+      SelectItem,
+      { value, children: [jsx('span', { children: value }), ' ', jsx('span', { className: 'maa-count', children: String(count) })] },
+      value
+    )
+  return jsxs(Select, {
+    value: pick || ALL_SOURCES,
+    onValueChange: value => onPick(value === ALL_SOURCES ? '' : value),
+    children: [
+      jsx(SelectTrigger, { 'aria-label': 'Source', style: { width: 'auto', maxWidth: '100%' }, children: jsx(SelectValue, {}) }),
+      jsxs(SelectContent, {
+        align: 'end',
+        children: [item(ALL_SOURCES, cards.length), ...names.map(name => item(name, cards.filter(c => c.source === name).length))]
+      })
+    ]
+  })
+}
+
+function summary(cards) {
+  return [
+    [cards.filter(isBlocked).length, 'blocked'],
+    [cards.filter(isUrgent).length, 'urgent'],
+    [cards.filter(isWaiting).length, 'waiting for review']
+  ]
+    .filter(([n]) => n)
+    .map(([n, word]) => `${n} ${word}`)
+    .join(' · ')
+}
+
+function Nothing({ data, tab, pick }) {
+  if (data.cards.length) {
+    const where = [tab === ALL ? '' : `in the tab "${tab}"`, pick ? `from the source "${pick}"` : ''].filter(Boolean).join(' ')
+    return jsx(EmptyState, { title: 'No cards here', description: `There are no cards ${where}. Another tab or source may have some.` })
+  }
+  const real = data.sources.filter(s => s.kind !== 'config')
+  if (real.length && real.every(s => !s.ok)) return null // the notices above say it
+  return jsx(EmptyState, {
+    title: real.some(s => s.total > 0) ? 'No cards to show' : 'No cards yet',
+    description: real.some(s => s.total > 0)
+      ? 'The sources have cards, but none to show here: they are archived, or done and beyond the limit.'
+      : real.length
+        ? 'The configured sources have no cards. New ones show up here.'
+        : 'No board was found. Name your sources in man-at-arms.json in the Hermes home, and their cards show up here.'
+  })
+}
+
 function BoardsPage({ ctx, read }) {
-  const [view, setView] = useState({ data: null, error: null, loading: true })
+  const [view, setView] = useState({ data: null, error: null, loading: true, quiet: false })
   const [tab, setTab] = useState(() => text(ctx.storage.get('tab', ALL)))
   const [pick, setPick] = useState('') // source name, '' = all
   const [openKey, setOpenKey] = useState(null)
@@ -257,16 +579,16 @@ function BoardsPage({ ctx, read }) {
     const poll = () => {
       // a window that is hidden or minimised is not read for; the next tick asks again
       if (globalThis.document?.hidden) next()
-      else load()
+      else load(true)
     }
-    const load = () => {
-      setView(v => ({ ...v, loading: true }))
+    const load = quiet => {
+      setView(v => ({ ...v, loading: true, quiet }))
       read().then(
         data => {
           if (gone) return
           const wanted = Number(data.pollSeconds)
           seconds = wanted > 0 ? Math.max(MIN_POLL_SECONDS, wanted) : POLL_SECONDS
-          setView({ data, error: null, loading: false })
+          setView({ data, error: null, loading: false, quiet: false })
           next()
         },
         err => {
@@ -276,7 +598,7 @@ function BoardsPage({ ctx, read }) {
         }
       )
     }
-    load()
+    load(false)
     const stopTick = ctx.setInterval(() => setTick(n => n + 1), AGE_TICK_MS)
     return () => {
       gone = true
@@ -285,68 +607,127 @@ function BoardsPage({ ctx, read }) {
     }
   }, [ctx, read, reload])
 
-  const { data, error, loading } = view
+  const { data, error, loading, quiet } = view
+  const id = useId()
   const sources = data ? data.sources : []
   const tabs = data && Array.isArray(data.tabs) ? data.tabs : []
   const current = tabs.some(t => t.name === tab) ? tab : ALL
   const tabCards = !data ? [] : current === ALL ? data.cards : data.cards.filter(c => inTab(c, current))
-  const shown = tabCards.filter(c => !pick || c.source === pick)
+  const names = [...new Set(sources.filter(s => s.kind !== 'config').map(s => text(s.name)))].filter(Boolean)
+  const source = names.length > 1 && names.includes(pick) ? pick : ''
+  const shown = tabCards.filter(c => !source || c.source === source)
+  const counts = summary(shown)
+  const keys = cardKeys(data ? data.cards : [])
+  const broken = sources.filter(s => s.error)
+  const again = () => setReload(n => n + 1)
   const pickTab = name => {
     setTab(name)
     ctx.storage.set('tab', name)
   }
   return jsxs('div', {
-    className: 'flex h-full min-h-0 flex-col gap-3 overflow-hidden p-4',
+    className: 'maa-page',
+    'data-page-surface': '', // the app's own page scale for its heading, buttons, select and empty state
     children: [
+      jsx(Styles, {}),
       jsxs('div', {
-        className: 'flex flex-wrap items-center gap-2',
+        className: 'maa-body',
         children: [
-          jsx('h1', { className: 'text-base font-semibold', children: 'man-at-arms' }),
-          jsx(Button, {
-            size: 'sm',
-            variant: 'outline',
-            disabled: loading,
-            onClick: () => setReload(n => n + 1),
-            children: loading ? 'Loading…' : 'Refresh'
-          }),
-          data ? jsx('span', { className: 'text-xs text-muted-foreground', children: `read ${ago(data.generatedAt)}` }) : null
-        ]
-      }),
-      error ? jsx('div', { className: 'whitespace-pre-wrap break-words text-sm text-destructive', children: error }) : null,
-      tabs.length ? jsx(TabBar, { tabs, cards: data.cards, current, onPick: pickTab }) : null,
-      data
-        ? jsxs('div', {
-            className: 'flex flex-wrap gap-1.5',
+          jsxs('header', {
+            className: 'maa-head',
             children: [
-              jsx(Button, { size: 'sm', variant: pick ? 'outline' : 'default', onClick: () => setPick(''), children: tabs.length ? 'All sources' : 'All' }),
-              ...sources
-                .filter(s => s.ok || s.kind !== 'config')
-                .map(s =>
-                  jsx(
-                    Button,
-                    { size: 'sm', variant: pick === s.name ? 'default' : 'outline', onClick: () => setPick(s.name), children: text(s.name) },
-                    text(s.name)
-                  )
-                )
+              jsx('h1', { children: 'man-at-arms' }),
+              jsxs('div', {
+                className: 'maa-actions',
+                children: [
+                  // always there, so nothing moves; the first read has its own loader, a poll stays quiet
+                  jsx('span', {
+                    className: 'maa-busy',
+                    children: loading && !quiet && (data || error) ? jsx(GlyphSpinner, { ariaLabel: 'Reading the boards' }) : null
+                  }),
+                  data ? jsx('span', { className: 'maa-quiet', children: `read ${ago(data.generatedAt)}` }) : null,
+                  // never disabled: that would take the keyboard focus away; a read in flight is shared anyway
+                  jsx(Button, { size: 'sm', variant: 'outline', 'aria-busy': loading, onClick: again, children: 'Refresh' })
+                ]
+              })
             ]
-          })
-        : null,
-      data ? jsx('div', { className: 'flex flex-col gap-0.5', children: sources.map(s => jsx(SourceLine, { source: s }, text(s.name))) }) : null,
-      !data && !error ? jsx('div', { className: 'text-sm text-muted-foreground', children: 'Reading the boards…' }) : null,
-      data
-        ? jsx('div', {
-            className: 'flex min-h-0 flex-1 gap-3 overflow-auto pb-2',
-            children: data.columns.map(name =>
-              jsx(Column, { name, cards: shown.filter(c => c.column === name), openKey, setOpenKey }, name)
-            )
-          })
-        : null
+          }),
+          tabs.length ? jsx(TabBar, { tabs, cards: data.cards, current, onPick: pickTab, id }) : null,
+          !data && !error
+            ? jsx('div', { className: 'maa-center', children: jsx(Loader, { 'aria-label': 'Reading the boards' }) })
+            : null,
+          !data && error
+            ? jsx('div', {
+                className: 'maa-center',
+                children: jsxs(ErrorState, {
+                  title: 'The boards could not be read',
+                  description: 'The man-at-arms backend gave no usable answer. The page keeps trying by itself.',
+                  children: [
+                    jsxs('div', {
+                      className: 'maa-fail',
+                      children: [
+                        jsx(Button, { size: 'sm', onClick: again, children: 'Try again' }),
+                        jsx('div', { children: jsx(Details, { raw: error, line: null }) })
+                      ]
+                    }, 'actions')
+                  ]
+                })
+              })
+            : null,
+          data
+            ? jsxs('div', {
+                className: 'maa-panel',
+                role: tabs.length ? 'tabpanel' : undefined,
+                id: tabs.length ? `${id}-panel` : undefined,
+                'aria-labelledby': tabs.length ? `${id}-tab-${tabs.findIndex(t => t.name === current) + 1}` : undefined,
+                children: [
+                  counts || names.length > 1
+                    ? jsxs('div', {
+                        className: 'maa-bar',
+                        children: [
+                          counts ? jsx('span', { className: 'maa-quiet', children: counts }) : null,
+                          names.length > 1 ? jsx(SourceFilter, { names, cards: tabCards, pick: source, onPick: setPick }) : null
+                        ]
+                      })
+                    : null,
+                  error || broken.length
+                    ? jsxs('div', {
+                        className: 'maa-notices',
+                        children: [
+                          error
+                            ? jsx(Notice, { sentence: 'The boards could not be read again.', rest: 'This is the last state.', raw: error, partly: true }, 'backend')
+                            : null,
+                          ...broken.map((s, i) =>
+                            jsx(Notice, { ...sourceProblem(s, sources), raw: s.error }, `${text(s.name)}:${i}`)
+                          )
+                        ]
+                      })
+                    : null,
+                  shown.length
+                    ? jsx('div', {
+                        className: 'maa-board',
+                        'data-columns': data.columns.length,
+                        children: data.columns.map(name =>
+                          // another tab or source starts its columns short again
+                          jsx(
+                            Column,
+                            { name, cards: shown.filter(c => c.column === name), keys, openKey, setOpenKey },
+                            `${current}|${source}|${name}`
+                          )
+                        )
+                      })
+                    : jsx(Nothing, { data, tab: current, pick: source })
+                ]
+              })
+            : null
+        ]
+      })
     ]
   })
 }
 
 function TaskCard({ read, id, source, streaming }) {
   const [state, setState] = useState({ card: null, error: null, done: false })
+  const [open, setOpen] = useState(true)
   useEffect(() => {
     if (streaming || !id) return undefined
     let gone = false
@@ -366,10 +747,22 @@ function TaskCard({ read, id, source, streaming }) {
     }
   }, [read, id, source, streaming])
 
-  if (!id) return jsx('div', { className: 'text-xs text-muted-foreground', children: 'task: no id' })
-  if (state.card) return jsx('ul', { className: 'my-1 max-w-md', children: jsx(Card, { card: state.card, open: true, onToggle: () => {} }) })
-  const note = state.error ? state.error : state.done ? `No card ${id}${source ? ` in ${source}` : ''}.` : `Reading ${id}…`
-  return jsx('div', { className: 'my-1 text-xs text-muted-foreground', children: text(note) })
+  const quiet = children => jsx('div', { className: 'maa-quiet', children })
+  return jsxs('div', {
+    className: 'maa-inline',
+    children: [
+      jsx(Styles, {}),
+      !id
+        ? quiet('A task card without an id.')
+        : state.card
+          ? jsx(Tile, { card: state.card, open, onToggle: () => setOpen(v => !v) })
+          : state.error
+            ? jsx(Notice, { sentence: `The card ${id} could not be read.`, raw: state.error })
+            : quiet(
+                state.done ? `No card ${id}${source ? ` in ${source}` : ''}.` : jsx(GlyphSpinner, { ariaLabel: `Reading ${id}` })
+              )
+    ]
+  })
 }
 
 export default {

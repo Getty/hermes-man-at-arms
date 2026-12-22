@@ -1,20 +1,8 @@
 // The man-at-arms page, loaded the way Desktop's loader loads it (harness.mjs, reads a Hermes checkout:
 // .dev/hermes-agent or MAN_AT_ARMS_PIN). Run: node --test tests/desktop/*.test.mjs (Node >= 24).
 import assert from 'node:assert/strict'
-import { existsSync } from 'node:fs'
 import { test } from 'node:test'
-
-const havePin = existsSync(new URL('.dev/hermes-agent/apps/desktop/src/', new URL('../../', import.meta.url))) || !!process.env.MAN_AT_ARMS_PIN
-const skip = havePin ? false : 'no Hermes checkout (make dev-env or MAN_AT_ARMS_PIN)'
-
-const BOARDS = {
-  generatedAt: '2026-12-21T10:00:00Z',
-  columns: ['backlog', 'todo', 'in-progress', 'review', 'done'],
-  sources: [{ name: 'hub', kind: 'karr', ok: true, error: null, counts: { 'in-progress': 1 }, total: 1 },
-            { name: 'gh', kind: 'github', ok: false, error: 'unknown source kind', counts: {}, total: 0 }],
-  cards: [{ source: 'hub', kind: 'karr', id: 'k1', title: 'First card', column: 'in-progress', status: 'in-progress',
-            priority: 'high', tags: ['a'], assignee: 'agent-x', blocked: null, created: null, updated: null, claimedAt: null, body: 'B' }]
-}
+import { BOARDS, card, openPage, sentencesWith, source, skip, squash, within } from './page.mjs'
 
 test('registers the page, the sidebar entry and the task directive', { skip }, async () => {
   const { loadPlugin, makeCtx, pinConstant } = await import('./harness.mjs')
@@ -30,18 +18,11 @@ test('registers the page, the sidebar entry and the task directive', { skip }, a
 })
 
 test('the page asks /boards and shows cards, assignee and a failed source', { skip }, async () => {
-  const { loadPlugin, makeCtx, pinConstant, settle } = await import('./harness.mjs')
-  const { mount } = await import('./fake-react.mjs')
-  const { plugin } = await loadPlugin()
-  const h = makeCtx()
-  h.restHandler = async () => BOARDS
-  plugin.register(h.ctx)
-  const route = h.contributions.find(c => c.area === pinConstant('ROUTES_AREA'))
-  const page = mount(route.render())
-  await settle()
-  const all = page.textNodes().map(n => n.text).join('\n')
-  for (const needle of ['First card', 'k1', 'agent-x', 'unknown source kind']) assert.ok(all.includes(needle), needle)
-  assert.ok(h.restCalls.length >= 1)
+  const p = await openPage()
+  for (const needle of ['First card', 'k1', 'agent-x']) assert.ok(p.all().includes(needle), needle)
+  // the failed source is named; its raw text is behind Details (redesign.test.mjs)
+  assert.ok(sentencesWith(p, 'gh').some(n => !p.textOf(n).includes('First card')), p.all())
+  assert.ok(p.h.restCalls.length >= 1)
 })
 
 test('only the SDK, react and the jsx runtime are imported', { skip }, async () => {
@@ -66,88 +47,71 @@ const TABBED = {
   ]
 }
 
-async function openPage({ boards = TABBED, stored = {} } = {}) {
-  const { loadPlugin, makeCtx, pinConstant, settle } = await import('./harness.mjs')
-  const { mount } = await import('./fake-react.mjs')
-  const { plugin } = await loadPlugin()
-  const h = makeCtx()
-  h.ctx.storage = {
-    get: (k, fallback) => (k in stored ? stored[k] : fallback),
-    set: (k, v) => {
-      stored[k] = v
-    },
-    remove: k => delete stored[k]
-  }
-  h.restHandler = async () => boards
-  plugin.register(h.ctx)
-  const route = h.contributions.find(c => c.area === pinConstant('ROUTES_AREA'))
-  const page = mount(route.render())
-  await settle()
-  const tablist = () => page.elements().find(n => n.props.role === 'tablist')
-  const tabs = () => (tablist() ? tablist().children.filter(n => n.props?.role === 'tab') : [])
-  const label = n => page.text(n).replace(/\s+/g, ' ').trim()
-  const cards = () =>
-    ['Hermes card', 'Both card', 'Loose card'].filter(t => page.texts().includes(t))
-  const button = name => page.elements().find(n => n.type === 'Button' && label(n) === name)
-  const click = async node => {
-    node.props.onClick()
-    await settle()
-  }
-  const tab = name => tabs().find(n => label(n).startsWith(name + ' '))
-  return { h, page, tablist, tabs, tab, label, cards, button, click, stored, settle }
-}
+const shown = p => ['Hermes card', 'Both card', 'Loose card'].filter(p.shows)
 
-test('without tabs there is no tab bar and the source filter is as before', { skip }, async () => {
-  const p = await openPage({ boards: BOARDS })
-  assert.equal(p.tablist(), undefined)
-  assert.ok(p.button('All'))
+test('without tabs there is no tab bar; the source filter is a Select, absent for a single source', { skip }, async () => {
+  const two = await openPage({ boards: { ...BOARDS, sources: [source('hub'), source('ops')] } })
+  assert.equal(two.tablist(), undefined)
+  assert.equal(squash(two.textOf(two.items()[0])).replace(/\W*\d+\W*$/, ''), 'Allsources')
+  const one = await openPage({ boards: { ...BOARDS, sources: [source('hub')] } })
+  assert.equal(one.select(), undefined)
 })
 
 test('tabs: All first, config order, card counts, colour from the config', { skip }, async () => {
-  const p = await openPage()
-  assert.deepEqual(p.tabs().map(p.label), ['All 3', 'Hermes 2', 'Homelab 1', 'Other 0'])
-  assert.deepEqual(p.cards(), ['Hermes card', 'Both card', 'Loose card'])
-  const dot = name => p.tab(name).children.find(n => n.props?.style?.background)
+  const p = await openPage({ boards: TABBED })
+  assert.deepEqual(p.tabs().map(n => squash(p.textOf(n))), ['All3', 'Hermes2', 'Homelab1', 'Other0'])
+  assert.deepEqual(shown(p), ['Hermes card', 'Both card', 'Loose card'])
+  const dot = name => within(p.tab(name)).find(n => n.props.style?.background)
   assert.equal(dot('Hermes').props.style.background, 'var(--ui-accent)')
   assert.equal(dot('Homelab').props.style.background, '#7a5')
   assert.equal(dot('Other'), undefined)
 })
 
-test('the source filter works inside the chosen tab, and the tab is remembered', { skip }, async () => {
-  const p = await openPage()
+test('the source filter works inside the chosen tab, with counts of that tab, and the tab is remembered', { skip }, async () => {
+  const p = await openPage({ boards: TABBED })
+  const counts = () => p.items().slice(1).map(n => squash(p.textOf(n)).replace(/[^a-z0-9]/gi, ''))
+  assert.deepEqual(counts(), ['hub2', 'ops1'])
+  await p.click(p.tab('Homelab'))
+  assert.deepEqual(counts(), ['hub0', 'ops1'])
   await p.click(p.tab('Hermes'))
-  assert.deepEqual(p.cards(), ['Hermes card', 'Both card'])
+  assert.deepEqual(counts(), ['hub1', 'ops1'])
+  assert.deepEqual(shown(p), ['Hermes card', 'Both card'])
   assert.equal(p.tab('Hermes').props['aria-selected'], true)
-  await p.click(p.button('ops'))
-  assert.deepEqual(p.cards(), ['Both card'])
-  await p.click(p.button('All sources'))
-  assert.deepEqual(p.cards(), ['Hermes card', 'Both card'])
+  await p.pickSource('ops')
+  assert.deepEqual(shown(p), ['Both card'])
+  await p.pickSource('All sources')
+  assert.deepEqual(shown(p), ['Hermes card', 'Both card'])
   assert.equal(p.stored.tab, 'Hermes')
-  const again = await openPage({ stored: p.stored })
-  assert.deepEqual(again.cards(), ['Hermes card', 'Both card'])
+  const again = await openPage({ boards: TABBED, stored: p.stored })
+  assert.deepEqual(shown(again), ['Hermes card', 'Both card'])
+})
+
+test('Radix refuses an empty SelectItem value', { skip }, async () => {
+  const p = await openPage({ boards: TABBED })
+  assert.ok(p.items().length >= 3)
+  for (const item of p.items()) assert.ok(typeof item.props.value === 'string' && item.props.value !== '', p.textOf(item))
 })
 
 test('a remembered tab that is gone falls back to All', { skip }, async () => {
-  const p = await openPage({ stored: { tab: 'Unreal' } })
+  const p = await openPage({ boards: TABBED, stored: { tab: 'Unreal' } })
   assert.equal(p.tab('All').props['aria-selected'], true)
-  assert.equal(p.cards().length, 3)
+  assert.equal(shown(p).length, 3)
 })
 
-test('colours are theme variables and the words stay', { skip }, async () => {
-  const p = await openPage()
-  const styles = p.page.elements().map(n => JSON.stringify(n.props.style ?? {})).join('\n')
-  for (const v of ['--ui-yellow', '--ui-blue', '--ui-red', '--ui-orange', '--ui-purple', '--ui-green']) assert.ok(styles.includes(v), v)
-  const blocked = p.page.elements().find(n => n.type === 'li' && p.page.text(n).includes('Both card'))
-  assert.ok(JSON.stringify(blocked.props.style).includes('--ui-red'))
-  assert.ok(p.page.text(blocked).includes('blocked: waiting'))
-  assert.ok(p.page.text(blocked).includes('high'))
-  const plain = p.page.elements().find(n => n.type === 'li' && p.page.text(n).includes('Hermes card'))
-  assert.ok(!JSON.stringify(plain.props.style ?? {}).includes('--ui-red'))
-  assert.ok(p.page.text(plain).includes('agent-x'))
+test('colours in styles are theme variables, only a tab has the colour of the config', { skip }, async () => {
+  const p = await openPage({ boards: { ...TABBED, cards: [...TABBED.cards, card('Urgent one', 'review', { priority: 'urgent', tabs: [] })] } })
+  const inTabs = new Set(p.tabs().flatMap(within))
+  const literal = p.elements()
+    .filter(n => !inTabs.has(n))
+    .map(n => JSON.stringify(n.props.style ?? {}))
+    .filter(style => /#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|oklch)\(/i.test(style))
+  const sheets = p.elements().filter(n => n.type === 'style').flatMap(n => n.children)
+  literal.push(...sheets.filter(css => /#[0-9a-f]{3,8}\b|\b(rgba?|hsla?|oklch)\(/i.test(css)))
+  assert.deepEqual(literal, [])
 })
 
 test('it polls at the backend\'s interval and only while the page is open', { skip }, async () => {
-  const p = await openPage()
+  const p = await openPage({ boards: TABBED })
   assert.equal(p.h.restCalls.length, 1)
   p.h.clock.advance(119000)
   await p.settle()
@@ -166,7 +130,7 @@ test('a hidden document is not polled for; the next tick after it shows is', { s
   const doc = { hidden: false }
   globalThis.document = doc
   try {
-    const p = await openPage()
+    const p = await openPage({ boards: TABBED })
     const tick = async () => {
       p.h.clock.advance(120000)
       await p.settle()
@@ -211,6 +175,10 @@ test('task directives in one transcript share one read; a failure is not kept', 
   const { render } = h.contributions.find(c => c.area === pinConstant('TRANSCRIPT_DIRECTIVE_AREA')).data
   const card = id => mount(render({ attrs: { id }, streaming: false }))
   const failed = card('k1')
+  await settle()
+  // the text may be behind a Details button
+  const details = failed.elements().find(n => n.props['aria-expanded'] === false)
+  if (!failed.text().includes('backend away') && details) failed.fire(details, 'onClick')
   await settle()
   assert.ok(failed.text().includes('backend away'))
   fail = false

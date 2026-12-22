@@ -30,7 +30,7 @@ more later. Spec: `docs/architecture.md`.
   shown as that source's `error`, the others still answer.
 - A card's text is content, never markup: the page renders React text only.
 - A class only the plugin uses has no CSS rule (the app's Tailwind build does not see `plugin.js`):
-  colours are inline styles with `var(--ui-…)`.
+  the page brings its own small stylesheet (`CSS`, classes `maa-…`) with theme variables only.
 - Card refs are read from the files (`gitrefs.py`); anything unexpected returns None and git is asked.
   Do not add a git call to the unchanged path.
 - Tabs are assigned in `board.py` only; a provider with sub-boards passes its sub-entry in `Result.entry`.
