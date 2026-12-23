@@ -33,8 +33,9 @@ on what. The page only reads: it never changes a board.
 
 3. Restart Hermes if it is running.
 
-4. In Hermes Desktop or the Webapp, open **Capabilities → Plugins** and switch **man-at-arms** on. This is
-   needed once, also when you enabled the plugin in step 2: the page has its own opt-in.
+4. In Hermes Desktop or the Webapp, open **Hermes Market → Plugins → Installed** and switch **man-at-arms** on
+   (in the classic view: **Capabilities → Plugins**). This is needed once, also when you enabled the plugin in
+   step 2: the page has its own opt-in.
 
 The sidebar now has the entry **man-at-arms**.
 
@@ -134,7 +135,7 @@ Early: version 0.1.0, no release yet; the install command takes the current `mai
 
 - **Linux:** developed and tested here, against Hermes v1.0.7.
 - **Windows:** on Windows 11, the tests, installing, enabling and updating with Hermes v1.0.7, and reading karr
-  boards were exercised. The page in a real Hermes Desktop was not.
+  boards were exercised. The page ran in a real Hermes Desktop v1.0.7: cards, tabs, light and dark.
 
 ## Development
 
