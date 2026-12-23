@@ -10,7 +10,7 @@ Revision history for hermes-man-at-arms
   - Page: tabs first, then flat tiles, in theme colours; stacked columns on
     narrow pages; keyboard operation; the ::task card has the same look.
   - Blocked, urgent and waiting for review cards come first in their column,
-    marked by a dot and a word.
+    marked by a dot and a word; a blocked card shows its reason.
   - Backlog and Done start with 8 cards and Show more; the source filter is a
     menu.
   - Errors are plain sentences, with the technical text behind Details.

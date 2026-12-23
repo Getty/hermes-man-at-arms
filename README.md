@@ -38,6 +38,8 @@ on what. The page only reads: it never changes a board.
 
 The sidebar now has the entry **man-at-arms**.
 
+To update, run `hermes plugins update man-at-arms` and restart Hermes: until then it keeps running the old code.
+
 ## First steps
 
 Open the page. Without any configuration it shows what it finds of these two:
@@ -131,7 +133,8 @@ directive by itself, so tell it when you want cards in its answers.
 Early: version 0.1.0, no release yet; the install command takes the current `main`.
 
 - **Linux:** developed and tested here, against Hermes v1.0.7.
-- **Windows:** not exercised with this layout.
+- **Windows:** on Windows 11, the tests, installing, enabling and updating with Hermes v1.0.7, and reading karr
+  boards were exercised. The page in a real Hermes Desktop was not.
 
 ## Development
 

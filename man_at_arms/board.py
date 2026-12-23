@@ -32,6 +32,22 @@ def _run(entry: Any, ctx: Context) -> list[Result]:
         return [Result(name, str(kind or "config"), [], model.text(exc) or exc.__class__.__name__)]
 
 
+def _encodable(value: Any) -> Any:
+    """A copy of the answer that UTF-8 can carry: a lone surrogate (JSON's "\\ud83d") becomes U+FFFD.
+    A copy, because a provider may hand out the same card objects again (cache)."""
+    if isinstance(value, str):
+        try:
+            value.encode("utf-8")
+            return value
+        except UnicodeEncodeError:  # by way of UTF-16, which joins the two halves of a whole pair
+            return value.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+    if isinstance(value, dict):
+        return {_encodable(k): _encodable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_encodable(v) for v in value]
+    return value
+
+
 def collect(ctx: Context | None = None) -> dict[str, Any]:
     ctx = ctx or Context()
     cfg, config_error = config.load()
@@ -60,6 +76,7 @@ def collect(ctx: Context | None = None) -> dict[str, Any]:
     cards.sort(key=lambda c: c["updated"] or "", reverse=True)
     cards.sort(key=lambda c: model.PRIORITY_RANK.get(c["priority"].lower(), 4))
     extra = sorted({c["column"] for c in cards} - set(model.COLUMNS))
-    return {"generatedAt": model.iso(datetime.now(timezone.utc)), "columns": model.COLUMNS + extra,
-            "sources": sources, "cards": cards, "pollSeconds": cfg["poll_seconds"],
-            "tabs": [{"name": t["name"], "color": t["color"]} for t in tab_list]}
+    answer = {"generatedAt": model.iso(datetime.now(timezone.utc)), "columns": model.COLUMNS + extra,
+              "sources": sources, "cards": cards, "pollSeconds": cfg["poll_seconds"],
+              "tabs": [{"name": t["name"], "color": t["color"]} for t in tab_list]}
+    return _encodable(answer)

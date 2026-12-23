@@ -160,10 +160,13 @@ def front_matter(raw: bytes) -> tuple[dict[str, Any], str]:
 
 def _card(hub: str, number: str, meta: dict[str, Any], body: str) -> dict[str, Any]:
     status = model.text(meta.get("status"))
+    blocked = meta.get("blocked") or None
+    if blocked is True:  # karr keeps the reason in a key of its own; older cards have it in `blocked`
+        blocked = model.text(meta.get("block_reason")) or "blocked"
     return model.card(
         source=hub, kind="karr", id="k" + model.text(meta.get("id", number)), title=meta.get("title"),
         column=status, priority=meta.get("priority"), tags=model.tags(meta.get("tags")),
-        assignee=meta.get("claimed_by") or meta.get("assignee"), blocked=meta.get("blocked") or None,
+        assignee=meta.get("claimed_by") or meta.get("assignee"), blocked=blocked,
         created=meta.get("created"), updated=meta.get("updated"), claimed_at=meta.get("claimed_at"), body=body)
 
 

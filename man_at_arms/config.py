@@ -86,7 +86,7 @@ def load() -> tuple[dict[str, Any], str | None]:
         sources = [s for s in sources if s not in bad] or DEFAULT_SOURCES
     try:
         done_limit = int(raw.get("done_limit", DEFAULT_DONE_LIMIT))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: 1e999 is read as infinity
         done_limit = DEFAULT_DONE_LIMIT
     errors = [error] if error else []
     poll_seconds = _poll_seconds(raw.get("poll_seconds"), errors)
