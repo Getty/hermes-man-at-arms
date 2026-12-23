@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -84,6 +85,63 @@ def _load_yaml(src: str) -> Any:
         return _yaml(src)
 
 
+# The fast path. ruamel's pure parser needs several milliseconds a card, which is most of the first read of a
+# large board; karr writes nearly every card in one plain shape. `_simple_yaml` reads that shape only, and only
+# where YAML 1.1 and 1.2 agree; for all else it returns None and the full parser, `_load_yaml`, decides.
+_ODD_TEXT = re.compile(  # a character outside printable text (tab, NEL, U+2028, BOM, ...) or a trailing space
+    "[^\n -~\u00a0-\u2027\u202a-\ud7ff\ue000-\ufefe\uff00-\ufffd\U00010000-\U0010ffff]| (?:\n|\\Z)")
+_FOLD = re.compile(r"\n  (?=[^ \n])")
+_KEY = re.compile(r"([a-z_]{1,40}):(?: (.+))?")
+_INT = re.compile(r"0|[1-9][0-9]{0,17}")
+_TIME = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})Z")
+_DATE = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})")
+_QUOTED = re.compile(r"'((?:[^']|'')*)'")
+_PLAIN = re.compile("[A-Za-z_/(\u00a1-\U0010ffff].*")
+_NOT_PLAIN = re.compile(r": | #|:\Z")
+_WORD = re.compile(r"null|true|false|yes|no|on|off|y|n", re.I)  # not text in at least one YAML version
+_BOOLS = {"true": True, "false": False}  # the spelling both versions share
+_LISTS = {"tags", "depends_on"}
+_TIMES = {"created", "updated", "started", "completed", "claimed_at"}
+
+
+def _scalar(value: str, key: str) -> Any:
+    """An int, a text, a bool, a timestamp or a date; ValueError for anything else. A list item has no `key`."""
+    if _PLAIN.fullmatch(value) and not _NOT_PLAIN.search(value) and not _WORD.fullmatch(value):
+        return value
+    if _INT.fullmatch(value):
+        return int(value)
+    if key and value in _BOOLS:
+        return _BOOLS[value]
+    if key in _TIMES and (m := _TIME.fullmatch(value)):
+        return datetime(*map(int, m.groups()), tzinfo=timezone.utc)  # ValueError for an impossible date
+    if key in _TIMES and (m := _DATE.fullmatch(value)):
+        return date(*map(int, m.groups()))
+    if m := _QUOTED.fullmatch(value):
+        return m.group(1).replace("''", "'")
+    raise ValueError("not a simple value")
+
+
+def _simple_yaml(src: str) -> dict[str, Any] | None:
+    """Front matter in the plain shape karr writes, or None: ask the full parser."""
+    if _ODD_TEXT.search(src):
+        return None
+    meta: dict[str, Any] = {}
+    key = ""
+    try:
+        for line in _FOLD.sub(" ", src).rstrip("\n").split("\n"):
+            if line.startswith("- ") and key in _LISTS and (meta[key] is None or isinstance(meta[key], list)):
+                meta[key] = [*(meta[key] or []), _scalar(line[2:], "")]
+                continue
+            m = _KEY.fullmatch(line)
+            if m is None or m.group(1) in meta or _WORD.fullmatch(m.group(1)):
+                return None
+            key, value = m.groups()
+            meta[key] = None if value is None else _scalar(value, key)
+    except ValueError:
+        return None
+    return meta
+
+
 def front_matter(raw: bytes) -> tuple[dict[str, Any], str]:
     text = raw.decode("utf-8", "replace").lstrip("\ufeff").replace("\r\n", "\n")
     if not text.startswith("---\n"):
@@ -91,7 +149,10 @@ def front_matter(raw: bytes) -> tuple[dict[str, Any], str]:
     close = re.search(r"^---[ \t]*$", text[4:], re.M)
     if close is None:
         raise ValueError("front matter not closed")
-    meta = _load_yaml(text[4:4 + close.start()]) or {}
+    src = text[4:4 + close.start()]
+    meta = _simple_yaml(src)
+    if meta is None:
+        meta = _load_yaml(src) or {}
     if not isinstance(meta, dict):
         raise ValueError("front matter is not a mapping")
     return meta, text[4 + close.end():].strip()

@@ -21,3 +21,4 @@ Revision history for hermes-man-at-arms
     the cards a chat message shows share one read.
   - Far fewer git processes: an unchanged checkout starts none, a changed one
     one (the refs are read from its files).
+  - The first read of karr boards is several times faster.
