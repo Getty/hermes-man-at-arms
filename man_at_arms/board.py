@@ -78,5 +78,6 @@ def collect(ctx: Context | None = None) -> dict[str, Any]:
     extra = sorted({c["column"] for c in cards} - set(model.COLUMNS))
     answer = {"generatedAt": model.iso(datetime.now(timezone.utc)), "columns": model.COLUMNS + extra,
               "sources": sources, "cards": cards, "pollSeconds": cfg["poll_seconds"],
+              "title": cfg["page_title"],
               "tabs": [{"name": t["name"], "color": t["color"]} for t in tab_list]}
     return _encodable(answer)

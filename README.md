@@ -37,7 +37,8 @@ on what. The page only reads: it never changes a board.
    (in the classic view: **Capabilities → Plugins**). This is needed once, also when you enabled the plugin in
    step 2: the page has its own opt-in.
 
-The sidebar now has the entry **man-at-arms**.
+The sidebar now has the entry **Man At Arms**. To give it another name, set
+[`page_title`](docs/configuration.md#top-level-keys).
 
 To update, run `hermes plugins update man-at-arms` and restart Hermes: until then it keeps running the old code.
 

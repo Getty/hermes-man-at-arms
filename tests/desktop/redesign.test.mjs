@@ -2,17 +2,49 @@
 // Show more, error and empty states, the `::task` card. Run: node --test 'tests/desktop/*.test.mjs'.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { boards, card, flat, openPage, openTask, sentences, sentencesWith, skip, source, squash, within } from './page.mjs'
+import { BOARDS, boards, card, flat, openPage, openTask, sentences, sentencesWith, skip, source, squash, within } from './page.mjs'
 
 const titlesIn = (p, column, titles) => {
   const texts = within(p.column(column)).flatMap(n => n.children.filter(c => typeof c === 'string').map(flat))
   return texts.filter(t => titles.includes(t))
 }
 
-test('the heading is man-at-arms', { skip }, async () => {
-  const p = await openPage()
-  const h1 = p.elements().filter(n => n.type === 'h1')
-  assert.deepEqual(h1.map(p.textOf), ['man-at-arms'])
+const headings = p => p.elements().filter(n => n.type === 'h1').map(p.textOf)
+
+test('the heading is Man At Arms, or the configured name', { skip }, async () => {
+  assert.deepEqual(headings(await openPage()), ['Man At Arms'])
+  assert.deepEqual(headings(await openPage({ boards: { ...BOARDS, title: 'Workshop' } })), ['Workshop'])
+})
+
+const register = async stored => {
+  const { loadPlugin, makeCtx, pinConstant } = await import('./harness.mjs')
+  const { plugin } = await loadPlugin()
+  const h = makeCtx(stored)
+  plugin.register(h.ctx)
+  const labels = () => h.contributions.filter(c => c.area === pinConstant('SIDEBAR_NAV_AREA')).map(c => c.data.label)
+  const page = h.contributions.find(c => c.area === pinConstant('ROUTES_AREA'))
+  return { h, labels, read: page.render().props.read }
+}
+
+test('the sidebar is called Man At Arms and takes the configured name with an answer', { skip }, async () => {
+  const { h, labels, read } = await register()
+  assert.deepEqual(labels(), ['Man At Arms'])
+  h.restHandler = async () => ({ ...BOARDS, title: 'Workshop' })
+  await read()
+  assert.deepEqual(labels(), ['Workshop'], 'one entry, renamed')
+  assert.deepEqual((await register(h.stored)).labels(), ['Workshop'], 'kept for the next start')
+  h.restHandler = async () => BOARDS // a backend from before the key
+  await read()
+  assert.deepEqual(labels(), ['Man At Arms'])
+})
+
+test('an answer after the plugin was switched off does not bring the sidebar entry back', { skip }, async () => {
+  const { h, read } = await register()
+  h.restHandler = async () => ({ ...BOARDS, title: 'Workshop' })
+  h.dispose()
+  h.contributions.length = 0
+  await read()
+  assert.equal(h.contributions.length, 0)
 })
 
 // --- summary line ---

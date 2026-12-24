@@ -16,6 +16,9 @@
 // backend's `pollSeconds` (60 s), counted from the last answer. With tabs configured there is a tab bar;
 // the chosen tab is kept in `ctx.storage`.
 //
+// The page's name (sidebar and heading) comes from the config with each answer. The last one is kept in
+// `ctx.storage`, so the sidebar has it at the next start without a read; a new one replaces the sidebar entry.
+//
 // What needs a person (blocked, urgent, waiting for review) comes first in its column and is raised. A source or
 // configuration error is a sentence with the raw text behind `Details`; after a failed read the last state stays.
 //
@@ -49,6 +52,7 @@ import { jsx, jsxs } from 'react/jsx-runtime'
 
 const ID = 'man-at-arms'
 const PATH = '/man-at-arms'
+const DEFAULT_TITLE = 'Man At Arms'
 const POLL_SECONDS = 60
 const MIN_POLL_SECONDS = 15
 const AGE_TICK_MS = 30000
@@ -184,7 +188,7 @@ function isBoards(data) {
 
 /** One reader for the page and every card in the transcripts: a read in flight is shared, and an answer
  *  younger than `maxAge` ms is taken again. Failures are not kept. */
-function boardsReader(ctx) {
+function boardsReader(ctx, onTitle) {
   let last = null
   let running = null
   return (maxAge = 0) => {
@@ -194,6 +198,7 @@ function boardsReader(ctx) {
         running = null
         if (!isBoards(data)) throw new Error('unexpected answer from the backend')
         last = { data, at: Date.now() }
+        onTitle(text(data.title).trim() || DEFAULT_TITLE)
         return data
       },
       err => {
@@ -560,7 +565,7 @@ function Nothing({ data, tab, pick }) {
   })
 }
 
-function BoardsPage({ ctx, read }) {
+function BoardsPage({ ctx, read, title }) {
   const [view, setView] = useState({ data: null, error: null, loading: true, quiet: false })
   const [tab, setTab] = useState(() => text(ctx.storage.get('tab', ALL)))
   const [pick, setPick] = useState('') // source name, '' = all
@@ -635,7 +640,7 @@ function BoardsPage({ ctx, read }) {
           jsxs('header', {
             className: 'maa-head',
             children: [
-              jsx('h1', { children: 'man-at-arms' }),
+              jsx('h1', { children: title() }),
               jsxs('div', {
                 className: 'maa-actions',
                 children: [
@@ -768,10 +773,22 @@ function TaskCard({ read, id, source, streaming }) {
 export default {
   id: ID,
   register(ctx) {
-    const read = boardsReader(ctx)
+    let name = text(ctx.storage.get('title', DEFAULT_TITLE)).trim() || DEFAULT_TITLE
+    let gone = false
+    ctx.onDispose(() => {
+      gone = true
+    })
+    const nav = () => ({ id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: name, codicon: 'checklist' } })
+    const read = boardsReader(ctx, title => {
+      // an answer that comes after the plugin was switched off must not bring the entry back
+      if (gone || title === name) return
+      name = title
+      ctx.storage.set('title', name)
+      ctx.register(nav()) // the same id: the registry replaces the entry
+    })
     ctx.registerMany([
-      { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(BoardsPage, { ctx, read }) },
-      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path: PATH, label: 'man-at-arms', codicon: 'checklist' } },
+      { id: 'page', area: ROUTES_AREA, data: { path: PATH }, render: () => jsx(BoardsPage, { ctx, read, title: () => name }) },
+      nav(),
       {
         id: 'task-card',
         area: TRANSCRIPT_DIRECTIVE_AREA,

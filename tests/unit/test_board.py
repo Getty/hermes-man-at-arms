@@ -2,6 +2,8 @@ import importlib.util
 import json
 import sys
 
+import pytest
+
 from conftest import git
 from man_at_arms import board, config
 from man_at_arms.providers import Provider, Result, register, REGISTRY
@@ -106,3 +108,14 @@ def test_config_wrong_types_are_reported(tmp_path, monkeypatch):
     write_cfg(tmp_path, monkeypatch, {"sources": ["/srv/ops", {"kind": "kanban"}]})
     cfg, err = config.load()
     assert "kind" in err and [s["kind"] for s in cfg["sources"]] == ["kanban"]
+
+
+@pytest.mark.parametrize("given, title, wrong", [
+    (None, "Man At Arms", False), ("", "Man At Arms", False), ("  ", "Man At Arms", False), (" My  board ", "My board", False),
+    ("Wörkshop", "Wörkshop", False), (7, "Man At Arms", True), (["a"], "Man At Arms", True), ("x" * 41, "x" * 40, True)])
+def test_page_title(tmp_path, monkeypatch, given, title, wrong):
+    write_cfg(tmp_path, monkeypatch, {"sources": [{"kind": "kanban", "optional": True}],
+                                      **({} if given is None else {"page_title": given})})
+    out = board.collect()
+    assert out["title"] == title
+    assert any("page_title" in (s["error"] or "") for s in out["sources"]) == wrong

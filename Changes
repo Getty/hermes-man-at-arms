@@ -10,6 +10,8 @@ Revision history for hermes-man-at-arms
   - A chat message with ::task{id="k14" source="ops"} shows that card in its
     place. source is the board's name and may be left out. Hermes does not
     know the directive, so tell it when you want cards in its answers.
+  - The page is called Man At Arms in the sidebar and in its heading;
+    page_title in the configuration gives it another name.
   - Tabs: sources, karr hubs and tag or title rules put cards into configured
     tabs, each with its own colour; the chosen tab is remembered.
   - Blocked, urgent and waiting for review cards come first in their column,

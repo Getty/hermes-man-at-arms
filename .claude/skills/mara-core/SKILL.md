@@ -7,7 +7,7 @@ description: Use when working in hermes-man-at-arms — the Hermes Agent plugin 
 
 ## Purpose
 
-A Hermes Desktop page (sidebar entry `man-at-arms`) that shows cards as columns (backlog, todo,
+A Hermes Desktop page (sidebar entry "Man At Arms", config `page_title`) that shows cards as columns (backlog, todo,
 in-progress, review, done) and who holds each card. Read only. Sources are **providers**, chosen by
 config: `karr` (default when `refs/karr/tasks/*` exist), `kanban` (Hermes' `kanban.db`), `jsonfile`;
 more later. Spec: `docs/architecture.md`.

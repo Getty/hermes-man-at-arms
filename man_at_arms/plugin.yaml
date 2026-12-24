@@ -8,6 +8,11 @@ homepage: https://github.com/Getty/hermes-man-at-arms
 kind: standalone
 requires_hermes: ">=1.0.7"
 config_schema:
+  page_title:
+    type: string
+    label: "Name in the sidebar"
+    description: "Also the heading of the page. At most 40 characters. The sidebar takes a new name when the page is next opened."
+    default: "Man At Arms"
   sources:
     type: list
     label: "Board sources"

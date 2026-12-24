@@ -56,6 +56,7 @@ Add to the `plugins:` block that is there; a second one makes the file unreadabl
 
 ```json
 {
+  "page_title": "Workshop",
   "done_limit": 20,
   "poll_seconds": 120,
   "default_tab": "Other",
@@ -97,6 +98,7 @@ On Windows, double each backslash in JSON or write forward slashes:
 | Key | Default | Meaning |
 |---|---|---|
 | `sources` | karr and kanban, see above | List of [sources](#sources). An empty list means the default. |
+| `page_title` | `Man At Arms` | The name of the page: its entry in the sidebar and its heading. At most 40 characters. The sidebar takes a new name when the page is next opened, and keeps it. |
 | `done_limit` | `12` | How many done cards each board sends, newest first. `0` sends none. |
 | `poll_seconds` | `60` | Seconds until an open page reads again. At least 15 and at most 86400 (a day); values outside are moved to the limit. |
 | `tabs` | none | List of [tabs](#tabs). Without it there is no tab bar. |

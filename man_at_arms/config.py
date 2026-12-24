@@ -2,7 +2,7 @@
 
 Order: the file named by MAN_AT_ARMS_CONFIG, else `<HERMES_HOME>/man-at-arms.json`, else Hermes' own
 `plugins.entries.man-at-arms.settings` (plugin.yaml `config_schema`), else the defaults. Keys: `sources`
-(list of entries, each with `kind`), `done_limit`, `poll_seconds`, `tabs` and `default_tab` (tabs.py). No sources: the default entries `karr` and `kanban`
+(list of entries, each with `kind`), `done_limit`, `poll_seconds`, `page_title`, `tabs` and `default_tab` (tabs.py). No sources: the default entries `karr` and `kanban`
 (karr is dropped silently when no karr refs are found; kanban when there is no kanban.db).
 """
 from __future__ import annotations
@@ -20,6 +20,8 @@ DEFAULT_SOURCES: list[dict[str, Any]] = [
     {"kind": "karr", "optional": True},
     {"kind": "kanban", "optional": True},
 ]
+DEFAULT_PAGE_TITLE = "Man At Arms"
+MAX_PAGE_TITLE = 40  # it stands in the sidebar
 DEFAULT_DONE_LIMIT = 12
 DEFAULT_POLL_SECONDS = 60
 MIN_POLL_SECONDS = 15
@@ -53,6 +55,17 @@ def _poll_seconds(value: Any, errors: list[str]) -> int:
         errors.append(f"`poll_seconds` must be a number: {value!r}")
         return DEFAULT_POLL_SECONDS
     return int(min(max(value, MIN_POLL_SECONDS), MAX_POLL_SECONDS))
+
+
+def _page_title(value: Any, errors: list[str]) -> str:
+    if value is not None and not isinstance(value, str):
+        errors.append(f"`page_title` must be a text: {value!r}")
+        return DEFAULT_PAGE_TITLE
+    title = " ".join((value or "").split())  # empty: what the Desktop settings form saves for an emptied string
+    if len(title) > MAX_PAGE_TITLE:
+        errors.append(f"`page_title` is longer than {MAX_PAGE_TITLE} characters: {title!r}")
+        title = title[:MAX_PAGE_TITLE].rstrip()
+    return title or DEFAULT_PAGE_TITLE
 
 
 def load() -> tuple[dict[str, Any], str | None]:
@@ -90,6 +103,7 @@ def load() -> tuple[dict[str, Any], str | None]:
         done_limit = DEFAULT_DONE_LIMIT
     errors = [error] if error else []
     poll_seconds = _poll_seconds(raw.get("poll_seconds"), errors)
+    page_title = _page_title(raw.get("page_title"), errors)
     tab_list = tabs.parse(raw.get("tabs"), errors)
     default = raw.get("default_tab")
     if default == "":  # what the Desktop settings form saves for a string left empty
@@ -99,6 +113,6 @@ def load() -> tuple[dict[str, Any], str | None]:
         default = None
     default_tab = next(iter(tabs.resolve(default, tab_list, "`default_tab`", errors)), None)
     tabs.check_sources(sources, tab_list, errors)
-    cfg = {"sources": sources, "done_limit": done_limit, "poll_seconds": poll_seconds, "tabs": tab_list,
-           "default_tab": default_tab}
+    cfg = {"sources": sources, "done_limit": done_limit, "poll_seconds": poll_seconds,
+           "page_title": page_title, "tabs": tab_list, "default_tab": default_tab}
     return cfg, "; ".join(dict.fromkeys(errors)) or None
