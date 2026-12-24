@@ -23,4 +23,5 @@ Revision history for hermes-man-at-arms
   - An open page reads again every 60 seconds (poll_seconds, at least 15). An
     unchanged karr checkout normally starts no git process.
   - docs/configuration.md describes every configuration key and rule.
-  - Licensed under the Artistic License 2.0.
+  - Licensed under the Artistic License 2.0; the installed plugin folder
+    carries the licence text.
