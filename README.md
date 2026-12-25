@@ -132,7 +132,7 @@ directive by itself, so tell it when you want cards in its answers.
 
 ## Status
 
-Early: version 0.1.0, no release yet; the install command takes the current `main`.
+Early: 0.1.0 is the first release. The install command takes the current `main`, which can be ahead of it.
 
 - **Linux:** developed and tested here, against Hermes v1.0.7.
 - **Windows:** on Windows 11, the tests, installing, enabling and updating with Hermes v1.0.7, and reading karr
